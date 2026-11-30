@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "core/game.h"
+#include "core/asset_installer.h"
 #include "render/renderer.h"
 #include "input/input_manager.h"
 #include "audio/audio_manager.h"
@@ -9,10 +10,12 @@
 #include "ui/hud.h"
 #include "physics/hit_detection.h"
 #include "formats/format_registry.h"
+#include "formats/dds_loader.h"
 #include "video/video_player.h"
 #include "gameplay/enemy_manager.h"
 
 #include <SDL.h>
+#include <algorithm>
 #include <cstdio>
 #include <chrono>
 #include <cmath>
@@ -112,8 +115,30 @@ bool Game::init(int argc, char* argv[]) {
         }
     }
 
-    // Validate game data path
+    // Auto-detect or prompt to install game data if not configured
+    if (config_manager_.config().game_data_path.empty() ||
+        !AssetInstaller::is_valid_game_data(config_manager_.config().game_data_path)) {
+        const std::filesystem::path exe_dir =
+            (argc > 0 && argv && argv[0])
+                ? std::filesystem::path(argv[0]).parent_path()
+                : std::filesystem::current_path();
+
+        auto found = AssetInstaller::find_existing_game_data(exe_dir);
+        if (!found.empty()) {
+            config_manager_.config().game_data_path = found;
+            std::printf("[Game] Auto-detected game data: %s\n", found.string().c_str());
+        } else {
+            const auto install_root = ConfigManager::default_config_path().parent_path();
+            std::filesystem::path installed;
+            if (AssetInstaller::prompt_and_install(exe_dir, install_root, installed)) {
+                config_manager_.config().game_data_path = installed;
+                config_manager_.save(config_path);
+            }
+        }
+    }
+
     if (!config_manager_.config().game_data_path.empty()) {
+        AssetInstaller::ensure_afs_extracted(config_manager_.config().game_data_path);
         if (!config_manager_.validate_game_data(config_manager_.config().game_data_path)) {
             std::fprintf(stderr, "[Game] WARNING: Game data path may be invalid: %s\n",
                         config_manager_.config().game_data_path.string().c_str());
@@ -464,7 +489,8 @@ void Game::update(f64 dt) {
     if (audio_) {
         audio_->update(dt);
     }
-    if (scene_) {
+    const auto st = state_machine_.current_state();
+    if (scene_ && (st == GameState::Gameplay || st == GameState::BossFight)) {
         scene_->update(dt);
     }
     if (hud_) {
@@ -515,12 +541,17 @@ void Game::render() {
         const f32 fw = static_cast<f32>(w > 0 ? w : config_manager_.config().screen_width);
         const f32 fh = static_cast<f32>(h > 0 ? h : config_manager_.config().screen_height);
 
-        if (logo_tex_.valid()) {
-            Sprite s{};
-            s.texture = logo_tex_;
-            s.size    = {fw, fh};
-            s.tint    = Color::white();
-            renderer_->draw_sprite(s, {0.0f, 0.0f});
+        if (logo_sprite_.valid()) {
+            const f32 scale = 2.0f;
+            const f32 ox = (fw - logo_sprite_.total_w * scale) * 0.5f;
+            const f32 oy = (fh - logo_sprite_.total_h * scale) * 0.5f;
+            for (const auto& t : logo_sprite_.tiles) {
+                Sprite s{};
+                s.texture = t.texture;
+                s.size    = {t.w * scale, t.h * scale};
+                s.tint    = Color::white();
+                renderer_->draw_sprite(s, {ox + t.x * scale, oy + t.y * scale});
+            }
         } else {
             renderer_->draw_rect({fw * 0.25f, fh * 0.35f, fw * 0.5f, fh * 0.3f},
                                  Color{0.05f, 0.25f, 0.75f, 1.0f}, true);
@@ -531,12 +562,16 @@ void Game::render() {
         const f32 fw = static_cast<f32>(w > 0 ? w : config_manager_.config().screen_width);
         const f32 fh = static_cast<f32>(h > 0 ? h : config_manager_.config().screen_height);
 
-        if (title_tex_.valid()) {
-            Sprite s{};
-            s.texture = title_tex_;
-            s.size    = {fw, fh};
-            s.tint    = Color::white();
-            renderer_->draw_sprite(s, {0.0f, 0.0f});
+        if (title_sprite_.valid()) {
+            const f32 sx = fw / title_sprite_.total_w;
+            const f32 sy = fh / title_sprite_.total_h;
+            for (const auto& t : title_sprite_.tiles) {
+                Sprite s{};
+                s.texture = t.texture;
+                s.size    = {t.w * sx, t.h * sy};
+                s.tint    = Color::white();
+                renderer_->draw_sprite(s, {t.x * sx, t.y * sy});
+            }
         } else {
             renderer_->draw_rect({0.0f, 0.0f, fw, fh}, Color{0.12f, 0.02f, 0.03f, 1.0f}, true);
         }
@@ -583,17 +618,79 @@ void Game::state_init_update() {
 
 // ── Logo ──────────────────────────────────────────────────────────────────────
 
+namespace {
+
+void load_tiled_sprite_sequence(
+    IRenderer* renderer,
+    const std::filesystem::path& dir,
+    const std::string& prefix,
+    auto& out_sprite) {
+    out_sprite.tiles.clear();
+    out_sprite.total_w = 0.0f;
+    out_sprite.total_h = 0.0f;
+    if (!renderer) return;
+
+    f32 cur_x = 0.0f;
+    f32 cur_y = 0.0f;
+    f32 row_h = 0.0f;
+    f32 row_w = 0.0f;
+
+    for (int idx = 0; idx < 64; ++idx) {
+        char suffix[16];
+        std::snprintf(suffix, sizeof(suffix), "_%04d.dds", idx);
+        const auto file_path = dir / (prefix + suffix);
+        if (!std::filesystem::exists(file_path)) break;
+
+        auto dds = formats::DdsLoader::load_from_file(file_path.string());
+        if (!dds.is_valid || dds.pixel_data.empty()) break;
+
+        TextureHandle tex = renderer->load_texture(
+            dds.pixel_data.data(), dds.width, dds.height, dds.format);
+        if (!tex.valid()) break;
+
+        const f32 w = static_cast<f32>(dds.width);
+        const f32 h = static_cast<f32>(dds.height);
+
+        if (row_h == 0.0f) {
+            row_h = h;
+        } else if (h != row_h || (row_w > 0.0f && cur_x >= row_w)) {
+            if (row_w == 0.0f) row_w = cur_x;
+            cur_x = 0.0f;
+            cur_y += row_h;
+            row_h = h;
+        }
+
+        out_sprite.tiles.push_back({tex, cur_x, cur_y, w, h});
+        cur_x += w;
+        out_sprite.total_w = (std::max)(out_sprite.total_w, cur_x);
+        out_sprite.total_h = (std::max)(out_sprite.total_h, cur_y + row_h);
+    }
+}
+
+void destroy_tiled_sprite_sequence(IRenderer* renderer, auto& sprite) {
+    if (renderer) {
+        for (auto& t : sprite.tiles) {
+            if (t.texture.valid()) {
+                renderer->destroy_texture(t.texture);
+            }
+        }
+    }
+    sprite.tiles.clear();
+    sprite.total_w = 0.0f;
+    sprite.total_h = 0.0f;
+}
+
+} // namespace
+
 void Game::state_logo_enter() {
     std::printf("[Logo] Displaying studio logos...\n");
     logo_timer_ = 0.0;
 
     if (renderer_) {
-        namespace fs = std::filesystem;
-        const fs::path sega_logo =
-            config_manager_.config().extracted_path / "SPR" / "DAT_018" / "scr_a_sega_0000.dds";
-        if (fs::exists(sega_logo)) {
-            logo_tex_ = renderer_->load_texture_from_file(sega_logo.string());
-        }
+        const auto extracted =
+            config_manager_.config().game_data_path.parent_path() / "extracted";
+        load_tiled_sprite_sequence(
+            renderer_.get(), extracted / "SPR" / "DAT_018", "scr_a_sega", logo_sprite_);
     }
 }
 
@@ -605,10 +702,7 @@ void Game::state_logo_update() {
 }
 
 void Game::state_logo_exit() {
-    if (renderer_ && logo_tex_.valid()) {
-        renderer_->destroy_texture(logo_tex_);
-        logo_tex_ = {};
-    }
+    destroy_tiled_sprite_sequence(renderer_.get(), logo_sprite_);
 }
 
 // ── Title Screen ──────────────────────────────────────────────────────────────
@@ -623,16 +717,10 @@ void Game::state_title_enter() {
     }
 
     if (renderer_) {
-        namespace fs = std::filesystem;
-        const fs::path title_path =
-            config_manager_.config().extracted_path / "SPR" / "DAT_006" / "scr_o_title_12_0000.dds";
-        const fs::path fallback_path =
-            config_manager_.config().extracted_path / "SPR" / "DAT_000" / "scr_p_nload_0000.dds";
-        if (fs::exists(title_path)) {
-            title_tex_ = renderer_->load_texture_from_file(title_path.string());
-        } else if (fs::exists(fallback_path)) {
-            title_tex_ = renderer_->load_texture_from_file(fallback_path.string());
-        }
+        const auto extracted =
+            config_manager_.config().game_data_path.parent_path() / "extracted";
+        load_tiled_sprite_sequence(
+            renderer_.get(), extracted / "SPR" / "DAT_019", "scr_a_titlebg", title_sprite_);
     }
 }
 
@@ -649,8 +737,8 @@ void Game::state_title_update() {
             title_idle_timer_ = 0.0;
         }
 
-        // Start button → begin game
-        if (p1.is_pressed(Button::Start)) {
+        // Start button (Enter) or Trigger (Left Click) → begin game
+        if (p1.is_pressed(Button::Start) || p1.is_pressed(Button::Trigger)) {
             if (hud_ && hud_->credits() > 0) {
                 hud_->set_credits(hud_->credits() - 1);
                 state_machine_.change_state(GameState::Gameplay);
@@ -669,10 +757,7 @@ void Game::state_title_exit() {
     if (audio_) {
         audio_->stop_bgm();
     }
-    if (renderer_ && title_tex_.valid()) {
-        renderer_->destroy_texture(title_tex_);
-        title_tex_ = {};
-    }
+    destroy_tiled_sprite_sequence(renderer_.get(), title_sprite_);
 }
 
 // ── Attract Mode ─────────────────────────────────────────────────────────────

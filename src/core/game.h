@@ -10,6 +10,7 @@
 #include "core/config.h"
 
 #include <memory>
+#include <vector>
 
 struct SDL_Window;
 
@@ -91,9 +92,23 @@ private:
     f64  logo_timer_ = 0.0;
     static constexpr f64 kLogoDisplayTime = 3.0;    // 3 s
 
-    // Front-end screen textures
-    TextureHandle logo_tex_;
-    TextureHandle title_tex_;
+    // Front-end split-tile sprites (Sega 640x480 / 320x112 DDS atlases)
+    struct SpriteTile {
+        TextureHandle texture;
+        f32 x = 0.0f;
+        f32 y = 0.0f;
+        f32 w = 0.0f;
+        f32 h = 0.0f;
+    };
+    struct TiledSprite {
+        std::vector<SpriteTile> tiles;
+        f32 total_w = 0.0f;
+        f32 total_h = 0.0f;
+        bool valid() const { return !tiles.empty() && total_w > 0.0f && total_h > 0.0f; }
+    };
+
+    TiledSprite logo_sprite_;
+    TiledSprite title_sprite_;
 
     void compute_camera_matrices(Mat4& out_view, Mat4& out_proj) const;
 

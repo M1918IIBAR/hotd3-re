@@ -5,6 +5,7 @@
 #include "render/renderer.h"
 #include "render/common/vertex.h"
 #include "formats/format_registry.h"
+#include <algorithm>
 #include <cstdio>
 
 namespace hotd3 {
@@ -31,6 +32,8 @@ void SceneManager::shutdown() {
 void SceneManager::load_chapter(ChapterId chapter) {
     current_chapter_ = chapter;
     rail_progress_ = 0.0f;
+    current_camera_pos_    = { 0.0f, 1.6f, 0.0f };
+    current_camera_target_ = { 0.0f, 1.6f, 10.0f };
 
     std::printf("[Scene] Loaded Chapter %u\n", static_cast<u32>(chapter));
 
@@ -43,9 +46,12 @@ void SceneManager::load_chapter(ChapterId chapter) {
 
 void SceneManager::advance_camera_rail(f32 delta) {
     rail_progress_ += delta;
-    // Advance camera position along rail
-    current_camera_pos_.z += delta * 2.0f;
-    current_camera_target_.z += delta * 2.0f;
+    // Advance camera into combat position and hold facing the wave
+    if (current_camera_pos_.z < 4.0f) {
+        f32 step = std::min(delta * 2.0f, 4.0f - current_camera_pos_.z);
+        current_camera_pos_.z += step;
+        current_camera_target_.z += step;
+    }
 }
 
 void SceneManager::update(f64 dt) {

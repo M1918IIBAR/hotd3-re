@@ -111,7 +111,8 @@ hotd3-re/
 - [x] Binary analysis and function labeling in Ghidra
 - [x] Title screen rendering & attract mode video playback
 - [x] Gameplay systems & enemy AI
-- [ ] Working Windows build (MSVC + CMake + SDL2 + DX11)
+- [x] Working Windows build (MSVC + CMake + SDL2 + DX11)
+- [ ] Runtime debugging & visual/gameplay verification *(in progress)*
 - [x] Vulkan rendering backend *(implemented; pending SDK compile)*
 - [ ] Cross-platform builds *(deferred until Windows build is working)*
 

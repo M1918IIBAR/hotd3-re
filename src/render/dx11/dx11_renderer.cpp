@@ -261,13 +261,13 @@ bool DX11Renderer::create_pipeline_state() {
     blend_desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     device_->CreateBlendState(&blend_desc, &blend_state_);
 
-    // Sampler (linear filtering with anisotropic)
+    // Sampler (linear filtering with anisotropic, clamped to prevent tile seams)
     D3D11_SAMPLER_DESC samp_desc{};
     samp_desc.Filter         = D3D11_FILTER_ANISOTROPIC;
     samp_desc.MaxAnisotropy  = 16;
-    samp_desc.AddressU       = D3D11_TEXTURE_ADDRESS_WRAP;
-    samp_desc.AddressV       = D3D11_TEXTURE_ADDRESS_WRAP;
-    samp_desc.AddressW       = D3D11_TEXTURE_ADDRESS_WRAP;
+    samp_desc.AddressU       = D3D11_TEXTURE_ADDRESS_CLAMP;
+    samp_desc.AddressV       = D3D11_TEXTURE_ADDRESS_CLAMP;
+    samp_desc.AddressW       = D3D11_TEXTURE_ADDRESS_CLAMP;
     samp_desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
     samp_desc.MinLOD         = 0;
     samp_desc.MaxLOD         = D3D11_FLOAT32_MAX;
@@ -406,10 +406,10 @@ bool DX11Renderer::create_default_resources() {
 
     MeshData quad{};
     quad.vertices = {
-        {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 0.0f}, Color::white()},
-        {{1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {1.0f, 0.0f}, Color::white()},
-        {{1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {1.0f, 1.0f}, Color::white()},
-        {{0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 1.0f}, Color::white()},
+        {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 1.0f}, Color::white()},
+        {{1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {1.0f, 1.0f}, Color::white()},
+        {{1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {1.0f, 0.0f}, Color::white()},
+        {{0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 0.0f}, Color::white()},
     };
     quad.indices = {0, 1, 2, 0, 2, 3};
     unit_quad_mesh_ = upload_mesh(quad);
