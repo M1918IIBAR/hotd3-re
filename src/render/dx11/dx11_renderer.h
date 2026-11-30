@@ -66,7 +66,9 @@ private:
 
     // Pipeline state
     ComPtr<ID3D11RasterizerState>   rasterizer_state_;
+    ComPtr<ID3D11RasterizerState>   rasterizer_state_2d_;
     ComPtr<ID3D11DepthStencilState> depth_state_;
+    ComPtr<ID3D11DepthStencilState> depth_state_2d_;
     ComPtr<ID3D11BlendState>        blend_state_;
     ComPtr<ID3D11SamplerState>      sampler_linear_;
 
@@ -78,6 +80,12 @@ private:
     // Constant buffers
     ComPtr<ID3D11Buffer>        cb_per_frame_;
     ComPtr<ID3D11Buffer>        cb_per_object_;
+
+    // Camera & 2D helpers
+    Mat4 view_matrix_ = Mat4::identity();
+    Mat4 proj_matrix_ = Mat4::identity();
+    TextureHandle default_white_tex_;
+    MeshHandle    unit_quad_mesh_;
 
     // Settings
     RenderSettings settings_;
@@ -103,6 +111,10 @@ private:
     bool create_depth_buffer();
     bool create_pipeline_state();
     bool compile_basic_shaders();
+    bool create_default_resources();
+
+    void update_object_constants(const Mat4& mvp, const Color& tint);
+    void draw_quad_2d(const RectF& rect, const Color& color, TextureHandle texture);
 
     void release_render_target();
 };

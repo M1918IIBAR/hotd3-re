@@ -15,9 +15,60 @@
 #include <SDL.h>
 #include <cstdio>
 #include <chrono>
+#include <cmath>
 #include <filesystem>
 
 namespace hotd3 {
+
+namespace {
+
+Vec3 normalize_vec3(const Vec3& v) {
+    f32 len = std::sqrt(v.x * v.x + v.y * v.y + v.z * v.z);
+    if (len <= 1e-6f) return {0.0f, 0.0f, 1.0f};
+    return {v.x / len, v.y / len, v.z / len};
+}
+
+Vec3 cross_vec3(const Vec3& a, const Vec3& b) {
+    return {
+        a.y * b.z - a.z * b.y,
+        a.z * b.x - a.x * b.z,
+        a.x * b.y - a.y * b.x
+    };
+}
+
+f32 dot_vec3(const Vec3& a, const Vec3& b) {
+    return a.x * b.x + a.y * b.y + a.z * b.z;
+}
+
+Mat4 look_at_lh(const Vec3& eye, const Vec3& target, const Vec3& up) {
+    Vec3 zaxis = normalize_vec3({target.x - eye.x, target.y - eye.y, target.z - eye.z});
+    Vec3 xaxis = normalize_vec3(cross_vec3(up, zaxis));
+    Vec3 yaxis = cross_vec3(zaxis, xaxis);
+
+    Mat4 m = Mat4::identity();
+    m.m[0][0] = xaxis.x; m.m[0][1] = yaxis.x; m.m[0][2] = zaxis.x;
+    m.m[1][0] = xaxis.y; m.m[1][1] = yaxis.y; m.m[1][2] = zaxis.y;
+    m.m[2][0] = xaxis.z; m.m[2][1] = yaxis.z; m.m[2][2] = zaxis.z;
+    m.m[3][0] = -dot_vec3(xaxis, eye);
+    m.m[3][1] = -dot_vec3(yaxis, eye);
+    m.m[3][2] = -dot_vec3(zaxis, eye);
+    return m;
+}
+
+Mat4 perspective_fov_lh(f32 fov_y_rad, f32 aspect, f32 near_z, f32 far_z) {
+    f32 y_scale = 1.0f / std::tan(fov_y_rad * 0.5f);
+    f32 x_scale = y_scale / (aspect > 0.0f ? aspect : 1.0f);
+
+    Mat4 m{};
+    m.m[0][0] = x_scale;
+    m.m[1][1] = y_scale;
+    m.m[2][2] = far_z / (far_z - near_z);
+    m.m[2][3] = 1.0f;
+    m.m[3][2] = (-near_z * far_z) / (far_z - near_z);
+    return m;
+}
+
+} // namespace
 
 Game* Game::s_instance_ = nullptr;
 
@@ -369,11 +420,14 @@ void Game::update(f64 dt) {
                     // Perform shotgun raycast against active enemy hit volumes
                     auto st = state_machine_.current_state();
                     if (enemies_ && (st == GameState::Gameplay || st == GameState::BossFight)) {
+                        Mat4 view = Mat4::identity();
+                        Mat4 proj = Mat4::identity();
+                        compute_camera_matrices(view, proj);
                         Ray ray = HitDetection::screen_to_ray(
                             hud_->player1().crosshair_pos,
                             { screen_w, screen_h },
-                            Mat4::identity(),
-                            Mat4::identity());
+                            view,
+                            proj);
                         if (scene_) {
                             ray.origin = scene_->camera_position();
                         }
@@ -423,15 +477,85 @@ void Game::update(f64 dt) {
     state_machine_.update();
 }
 
+void Game::compute_camera_matrices(Mat4& out_view, Mat4& out_proj) const {
+    Vec3 eye    = {0.0f, 1.6f, 0.0f};
+    Vec3 target = {0.0f, 1.6f, 10.0f};
+    f32  fov_deg = 60.0f;
+
+    if (scene_) {
+        eye    = scene_->camera_position();
+        target = scene_->camera_target();
+    }
+
+    u32 w = config_manager_.config().screen_width;
+    u32 h = config_manager_.config().screen_height;
+    f32 aspect = (h > 0) ? (static_cast<f32>(w) / static_cast<f32>(h)) : (4.0f / 3.0f);
+    constexpr f32 kDegToRad = 3.14159265358979323846f / 180.0f;
+
+    out_view = look_at_lh(eye, target, {0.0f, 1.0f, 0.0f});
+    out_proj = perspective_fov_lh(fov_deg * kDegToRad, aspect, 0.1f, 200.0f);
+}
+
 void Game::render() {
     if (!renderer_) return;
 
-    renderer_->begin_frame(Color::black());
+    const auto state = state_machine_.current_state();
+    const Color clear = (state == GameState::Gameplay || state == GameState::BossFight)
+        ? Color{0.05f, 0.04f, 0.07f, 1.0f}
+        : Color::black();
+
+    renderer_->begin_frame(clear);
 
     // If a video is playing, it takes the whole screen
     if (video_ && video_->is_playing()) {
         video_->render(renderer_.get());
+    } else if (state == GameState::Logo) {
+        u32 w = 0, h = 0;
+        renderer_->get_resolution(w, h);
+        const f32 fw = static_cast<f32>(w > 0 ? w : config_manager_.config().screen_width);
+        const f32 fh = static_cast<f32>(h > 0 ? h : config_manager_.config().screen_height);
+
+        if (logo_tex_.valid()) {
+            Sprite s{};
+            s.texture = logo_tex_;
+            s.size    = {fw, fh};
+            s.tint    = Color::white();
+            renderer_->draw_sprite(s, {0.0f, 0.0f});
+        } else {
+            renderer_->draw_rect({fw * 0.25f, fh * 0.35f, fw * 0.5f, fh * 0.3f},
+                                 Color{0.05f, 0.25f, 0.75f, 1.0f}, true);
+        }
+    } else if (state == GameState::TitleScreen) {
+        u32 w = 0, h = 0;
+        renderer_->get_resolution(w, h);
+        const f32 fw = static_cast<f32>(w > 0 ? w : config_manager_.config().screen_width);
+        const f32 fh = static_cast<f32>(h > 0 ? h : config_manager_.config().screen_height);
+
+        if (title_tex_.valid()) {
+            Sprite s{};
+            s.texture = title_tex_;
+            s.size    = {fw, fh};
+            s.tint    = Color::white();
+            renderer_->draw_sprite(s, {0.0f, 0.0f});
+        } else {
+            renderer_->draw_rect({0.0f, 0.0f, fw, fh}, Color{0.12f, 0.02f, 0.03f, 1.0f}, true);
+        }
+
+        // 1 Hz "Press Start" indicator bar
+        if (static_cast<int>(title_idle_timer_ * 2.0) % 2 == 0) {
+            renderer_->draw_rect({fw * 0.35f, fh * 0.78f, fw * 0.30f, 28.0f},
+                                 Color{0.85f, 0.12f, 0.12f, 0.9f}, true);
+        }
+        if (hud_) {
+            hud_->render(renderer_.get());
+        }
     } else {
+        Mat4 view = Mat4::identity();
+        Mat4 proj = Mat4::identity();
+        compute_camera_matrices(view, proj);
+        renderer_->set_view_matrix(view);
+        renderer_->set_projection_matrix(proj);
+
         if (scene_) {
             scene_->render(renderer_.get());
         }
@@ -463,8 +587,14 @@ void Game::state_logo_enter() {
     std::printf("[Logo] Displaying studio logos...\n");
     logo_timer_ = 0.0;
 
-    // TODO: load Sega / WOW Entertainment logo textures from extracted/SPR/
-    // For now the screen stays black and we auto-advance.
+    if (renderer_) {
+        namespace fs = std::filesystem;
+        const fs::path sega_logo =
+            config_manager_.config().extracted_path / "SPR" / "DAT_018" / "scr_a_sega_0000.dds";
+        if (fs::exists(sega_logo)) {
+            logo_tex_ = renderer_->load_texture_from_file(sega_logo.string());
+        }
+    }
 }
 
 void Game::state_logo_update() {
@@ -475,7 +605,10 @@ void Game::state_logo_update() {
 }
 
 void Game::state_logo_exit() {
-    // TODO: release logo textures
+    if (renderer_ && logo_tex_.valid()) {
+        renderer_->destroy_texture(logo_tex_);
+        logo_tex_ = {};
+    }
 }
 
 // ── Title Screen ──────────────────────────────────────────────────────────────
@@ -489,9 +622,18 @@ void Game::state_title_enter() {
         audio_->play_bgm("bgm001", true);
     }
 
-    // TODO: load title background texture:
-    //   extracted/SPR/<archive>/scr_p_nload_0000.dds (title splash)
-    // TODO: render "Press Start" text overlay, flashing at 1Hz
+    if (renderer_) {
+        namespace fs = std::filesystem;
+        const fs::path title_path =
+            config_manager_.config().extracted_path / "SPR" / "DAT_006" / "scr_o_title_12_0000.dds";
+        const fs::path fallback_path =
+            config_manager_.config().extracted_path / "SPR" / "DAT_000" / "scr_p_nload_0000.dds";
+        if (fs::exists(title_path)) {
+            title_tex_ = renderer_->load_texture_from_file(title_path.string());
+        } else if (fs::exists(fallback_path)) {
+            title_tex_ = renderer_->load_texture_from_file(fallback_path.string());
+        }
+    }
 }
 
 void Game::state_title_update() {
@@ -527,7 +669,10 @@ void Game::state_title_exit() {
     if (audio_) {
         audio_->stop_bgm();
     }
-    // TODO: release title textures
+    if (renderer_ && title_tex_.valid()) {
+        renderer_->destroy_texture(title_tex_);
+        title_tex_ = {};
+    }
 }
 
 // ── Attract Mode ─────────────────────────────────────────────────────────────

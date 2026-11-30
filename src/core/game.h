@@ -91,6 +91,12 @@ private:
     f64  logo_timer_ = 0.0;
     static constexpr f64 kLogoDisplayTime = 3.0;    // 3 s
 
+    // Front-end screen textures
+    TextureHandle logo_tex_;
+    TextureHandle title_tex_;
+
+    void compute_camera_matrices(Mat4& out_view, Mat4& out_proj) const;
+
     // ── Initialization ───────────────────────────────────────────────────
     bool init_sdl();
     bool init_window();

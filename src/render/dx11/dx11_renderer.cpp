@@ -14,6 +14,40 @@
 
 namespace hotd3 {
 
+namespace {
+
+struct alignas(16) ObjectConstantData {
+    Mat4  mvp;
+    Color tint;
+};
+static_assert(sizeof(ObjectConstantData) == 80, "ObjectConstantData must be 80 bytes (16-byte aligned)");
+
+Mat4 mul_mat4(const Mat4& a, const Mat4& b) {
+    Mat4 out{};
+    for (int r = 0; r < 4; ++r) {
+        for (int c = 0; c < 4; ++c) {
+            out.m[r][c] = a.m[r][0] * b.m[0][c]
+                        + a.m[r][1] * b.m[1][c]
+                        + a.m[r][2] * b.m[2][c]
+                        + a.m[r][3] * b.m[3][c];
+        }
+    }
+    return out;
+}
+
+Mat4 ortho_2d(f32 width, f32 height) {
+    Mat4 m = Mat4::identity();
+    if (width > 0.0f && height > 0.0f) {
+        m.m[0][0] =  2.0f / width;
+        m.m[1][1] = -2.0f / height;
+        m.m[3][0] = -1.0f;
+        m.m[3][1] =  1.0f;
+    }
+    return m;
+}
+
+} // namespace
+
 DX11Renderer::DX11Renderer() = default;
 
 DX11Renderer::~DX11Renderer() {
@@ -31,6 +65,7 @@ bool DX11Renderer::init(SDL_Window* window, const RenderSettings& settings) {
     if (!create_depth_buffer()) return false;
     if (!create_pipeline_state()) return false;
     if (!compile_basic_shaders()) return false;
+    if (!create_default_resources()) return false;
 
     // Set viewport
     D3D11_VIEWPORT vp{};
@@ -51,6 +86,29 @@ void DX11Renderer::shutdown() {
         context_->ClearState();
         context_->Flush();
     }
+
+    if (unit_quad_mesh_.valid()) {
+        destroy_mesh(unit_quad_mesh_);
+        unit_quad_mesh_ = {};
+    }
+    if (default_white_tex_.valid()) {
+        destroy_texture(default_white_tex_);
+        default_white_tex_ = {};
+    }
+    meshes_.clear();
+    textures_.clear();
+
+    cb_per_frame_.Reset();
+    cb_per_object_.Reset();
+    basic_layout_.Reset();
+    basic_vs_.Reset();
+    basic_ps_.Reset();
+    sampler_linear_.Reset();
+    blend_state_.Reset();
+    depth_state_2d_.Reset();
+    depth_state_.Reset();
+    rasterizer_state_2d_.Reset();
+    rasterizer_state_.Reset();
 
     // Release all COM objects (ComPtr handles this automatically)
     rtv_.Reset();
@@ -174,12 +232,22 @@ bool DX11Renderer::create_pipeline_state() {
     rast_desc.DepthClipEnable = TRUE;
     device_->CreateRasterizerState(&rast_desc, &rasterizer_state_);
 
+    D3D11_RASTERIZER_DESC rast_2d_desc = rast_desc;
+    rast_2d_desc.CullMode = D3D11_CULL_NONE;
+    device_->CreateRasterizerState(&rast_2d_desc, &rasterizer_state_2d_);
+
     // Depth stencil state
     D3D11_DEPTH_STENCIL_DESC ds_desc{};
     ds_desc.DepthEnable    = TRUE;
     ds_desc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
     ds_desc.DepthFunc      = D3D11_COMPARISON_LESS;
     device_->CreateDepthStencilState(&ds_desc, &depth_state_);
+
+    D3D11_DEPTH_STENCIL_DESC ds_2d_desc{};
+    ds_2d_desc.DepthEnable    = FALSE;
+    ds_2d_desc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    ds_2d_desc.DepthFunc      = D3D11_COMPARISON_ALWAYS;
+    device_->CreateDepthStencilState(&ds_2d_desc, &depth_state_2d_);
 
     // Blend state (alpha blending for sprites/HUD)
     D3D11_BLEND_DESC blend_desc{};
@@ -212,7 +280,8 @@ bool DX11Renderer::compile_basic_shaders() {
     // Basic vertex shader (passthrough with WVP transform)
     const char* vs_source = R"(
         cbuffer cbPerObject : register(b0) {
-            float4x4 WorldViewProj;
+            row_major float4x4 WorldViewProj;
+            float4             Tint;
         };
 
         struct VS_INPUT {
@@ -241,6 +310,11 @@ bool DX11Renderer::compile_basic_shaders() {
 
     // Basic pixel shader
     const char* ps_source = R"(
+        cbuffer cbPerObject : register(b0) {
+            row_major float4x4 WorldViewProj;
+            float4             Tint;
+        };
+
         Texture2D    tex0     : register(t0);
         SamplerState sampler0 : register(s0);
 
@@ -253,7 +327,7 @@ bool DX11Renderer::compile_basic_shaders() {
 
         float4 main(PS_INPUT input) : SV_TARGET {
             float4 tex_color = tex0.Sample(sampler0, input.texcoord);
-            return tex_color * input.color;
+            return tex_color * input.color * Tint;
         }
     )";
 
@@ -307,8 +381,51 @@ bool DX11Renderer::compile_basic_shaders() {
                                     &basic_layout_);
     if (FAILED(hr)) return false;
 
+    D3D11_BUFFER_DESC cb_desc{};
+    cb_desc.ByteWidth      = sizeof(ObjectConstantData);
+    cb_desc.Usage          = D3D11_USAGE_DYNAMIC;
+    cb_desc.BindFlags      = D3D11_BIND_CONSTANT_BUFFER;
+    cb_desc.CPUAccessFlags = D3D11_CPU_ACCESS_WRITE;
+    hr = device_->CreateBuffer(&cb_desc, nullptr, &cb_per_object_);
+    if (FAILED(hr)) {
+        std::fprintf(stderr, "[DX11] Failed to create cb_per_object_ (hr=0x%08X)\n",
+                     static_cast<unsigned int>(hr));
+        return false;
+    }
+
     std::printf("[DX11] Basic shaders compiled successfully\n");
     return true;
+}
+
+bool DX11Renderer::create_default_resources() {
+    const u8 white_pixel[4] = {255, 255, 255, 255};
+    default_white_tex_ = load_texture(white_pixel, 1, 1, TextureFormat::RGBA8);
+    if (!default_white_tex_.valid()) {
+        return false;
+    }
+
+    MeshData quad{};
+    quad.vertices = {
+        {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 0.0f}, Color::white()},
+        {{1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {1.0f, 0.0f}, Color::white()},
+        {{1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {1.0f, 1.0f}, Color::white()},
+        {{0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, -1.0f}, {0.0f, 1.0f}, Color::white()},
+    };
+    quad.indices = {0, 1, 2, 0, 2, 3};
+    unit_quad_mesh_ = upload_mesh(quad);
+    return unit_quad_mesh_.valid();
+}
+
+void DX11Renderer::update_object_constants(const Mat4& mvp, const Color& tint) {
+    if (!context_ || !cb_per_object_) return;
+
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (SUCCEEDED(context_->Map(cb_per_object_.Get(), 0, D3D11_MAP_WRITE_DISCARD, 0, &mapped))) {
+        auto* data = static_cast<ObjectConstantData*>(mapped.pData);
+        data->mvp  = mvp;
+        data->tint = tint;
+        context_->Unmap(cb_per_object_.Get(), 0);
+    }
 }
 
 // ── Frame ────────────────────────────────────────────────────────────────────
@@ -330,6 +447,8 @@ void DX11Renderer::begin_frame(const Color& clear_color) {
     context_->IASetInputLayout(basic_layout_.Get());
     context_->VSSetShader(basic_vs_.Get(), nullptr, 0);
     context_->PSSetShader(basic_ps_.Get(), nullptr, 0);
+    context_->VSSetConstantBuffers(0, 1, cb_per_object_.GetAddressOf());
+    context_->PSSetConstantBuffers(0, 1, cb_per_object_.GetAddressOf());
     context_->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
 }
 
@@ -412,7 +531,7 @@ void DX11Renderer::destroy_mesh(MeshHandle handle) {
     meshes_.erase(handle.id);
 }
 
-void DX11Renderer::draw_mesh(MeshHandle mesh, const Mat4& /*transform*/,
+void DX11Renderer::draw_mesh(MeshHandle mesh, const Mat4& transform,
                               TextureHandle texture) {
     if (!context_ || !mesh.valid()) return;
 
@@ -420,6 +539,12 @@ void DX11Renderer::draw_mesh(MeshHandle mesh, const Mat4& /*transform*/,
     if (it == meshes_.end()) return;
 
     const auto& dx_mesh = it->second;
+
+    context_->RSSetState(rasterizer_state_.Get());
+    context_->OMSetDepthStencilState(depth_state_.Get(), 0);
+
+    Mat4 mvp = mul_mat4(mul_mat4(transform, view_matrix_), proj_matrix_);
+    update_object_constants(mvp, Color::white());
 
     UINT stride = sizeof(Vertex);
     UINT offset = 0;
@@ -430,12 +555,11 @@ void DX11Renderer::draw_mesh(MeshHandle mesh, const Mat4& /*transform*/,
         context_->IASetIndexBuffer(dx_mesh.ib.Get(), DXGI_FORMAT_R32_UINT, 0);
     }
 
-    if (texture.valid()) {
-        auto tit = textures_.find(texture.id);
-        if (tit != textures_.end()) {
-            ID3D11ShaderResourceView* srv = tit->second.Get();
-            context_->PSSetShaderResources(0, 1, &srv);
-        }
+    TextureHandle tex_to_bind = texture.valid() ? texture : default_white_tex_;
+    auto tit = textures_.find(tex_to_bind.id);
+    if (tit != textures_.end()) {
+        ID3D11ShaderResourceView* srv = tit->second.Get();
+        context_->PSSetShaderResources(0, 1, &srv);
     }
 
     if (dx_mesh.ib && dx_mesh.index_count > 0) {
@@ -443,19 +567,61 @@ void DX11Renderer::draw_mesh(MeshHandle mesh, const Mat4& /*transform*/,
     }
 }
 
-void DX11Renderer::draw_sprite(const Sprite& sprite, const Vec2& position,
-                                f32 /*rotation*/, f32 /*scale*/) {
-    if (!context_ || !sprite.texture.valid()) return;
+void DX11Renderer::draw_quad_2d(const RectF& rect, const Color& color, TextureHandle texture) {
+    if (!context_ || !unit_quad_mesh_.valid() || width_ == 0 || height_ == 0) return;
 
-    auto it = textures_.find(sprite.texture.id);
-    if (it == textures_.end()) return;
+    auto it = meshes_.find(unit_quad_mesh_.id);
+    if (it == meshes_.end()) return;
+    const auto& quad = it->second;
 
-    ID3D11ShaderResourceView* srv = it->second.Get();
-    context_->PSSetShaderResources(0, 1, &srv);
+    context_->RSSetState(rasterizer_state_2d_.Get());
+    context_->OMSetDepthStencilState(depth_state_2d_.Get(), 0);
+
+    Mat4 model = Mat4::identity();
+    model.m[0][0] = rect.w;
+    model.m[1][1] = rect.h;
+    model.m[3][0] = rect.x;
+    model.m[3][1] = rect.y;
+
+    Mat4 mvp = mul_mat4(model, ortho_2d(static_cast<f32>(width_), static_cast<f32>(height_)));
+    update_object_constants(mvp, color);
+
+    UINT stride = sizeof(Vertex);
+    UINT offset = 0;
+    ID3D11Buffer* vb = quad.vb.Get();
+    context_->IASetVertexBuffers(0, 1, &vb, &stride, &offset);
+    context_->IASetIndexBuffer(quad.ib.Get(), DXGI_FORMAT_R32_UINT, 0);
+
+    TextureHandle tex_to_bind = texture.valid() ? texture : default_white_tex_;
+    auto tit = textures_.find(tex_to_bind.id);
+    if (tit != textures_.end()) {
+        ID3D11ShaderResourceView* srv = tit->second.Get();
+        context_->PSSetShaderResources(0, 1, &srv);
+    }
+
+    context_->DrawIndexed(quad.index_count, 0, 0);
 }
 
-void DX11Renderer::draw_rect(const RectF& /*rect*/, const Color& /*color*/, bool /*filled*/) {
-    // 2D primitive rendering
+void DX11Renderer::draw_sprite(const Sprite& sprite, const Vec2& position,
+                                f32 /*rotation*/, f32 scale) {
+    RectF rect{};
+    rect.x = position.x - sprite.origin.x * scale;
+    rect.y = position.y - sprite.origin.y * scale;
+    rect.w = sprite.size.x * scale;
+    rect.h = sprite.size.y * scale;
+    draw_quad_2d(rect, sprite.tint, sprite.texture);
+}
+
+void DX11Renderer::draw_rect(const RectF& rect, const Color& color, bool filled) {
+    if (filled) {
+        draw_quad_2d(rect, color, default_white_tex_);
+        return;
+    }
+    const f32 t = 2.0f;
+    draw_quad_2d({rect.x, rect.y, rect.w, t}, color, default_white_tex_);
+    draw_quad_2d({rect.x, rect.y + rect.h - t, rect.w, t}, color, default_white_tex_);
+    draw_quad_2d({rect.x, rect.y, t, rect.h}, color, default_white_tex_);
+    draw_quad_2d({rect.x + rect.w - t, rect.y, t, rect.h}, color, default_white_tex_);
 }
 
 TextureHandle DX11Renderer::load_texture(const void* data, u32 width, u32 height,
@@ -513,11 +679,11 @@ void DX11Renderer::destroy_texture(TextureHandle handle) {
 }
 
 void DX11Renderer::set_view_matrix(const Mat4& view) {
-    // TODO: Update per-frame constant buffer
+    view_matrix_ = view;
 }
 
 void DX11Renderer::set_projection_matrix(const Mat4& proj) {
-    // TODO: Update per-frame constant buffer
+    proj_matrix_ = proj;
 }
 
 void DX11Renderer::get_resolution(u32& w, u32& h) const {
