@@ -43,6 +43,10 @@ public:
     TextureHandle load_texture(const void* data, u32 width, u32 height,
                                TextureFormat format) override;
     TextureHandle load_texture_from_file(const std::string& path) override;
+    TextureHandle create_dynamic_texture(u32 width, u32 height,
+                                         TextureFormat format) override;
+    bool          update_texture(TextureHandle handle, const void* data,
+                                 u32 width, u32 height) override;
     void          destroy_texture(TextureHandle handle) override;
 
     void set_view_matrix(const Mat4& view) override;
@@ -54,6 +58,7 @@ public:
 
     void resize(u32 width, u32 height) override;
     void set_vsync(bool enabled) override;
+    bool save_screenshot(const std::string& path) override;
 
 private:
     // D3D11 core objects
@@ -71,6 +76,7 @@ private:
     ComPtr<ID3D11DepthStencilState> depth_state_2d_;
     ComPtr<ID3D11BlendState>        blend_state_;
     ComPtr<ID3D11SamplerState>      sampler_linear_;
+    ComPtr<ID3D11SamplerState>      sampler_clamp_;
 
     // Basic shaders (to be expanded)
     ComPtr<ID3D11VertexShader>  basic_vs_;

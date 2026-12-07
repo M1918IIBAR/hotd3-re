@@ -9,6 +9,9 @@
 #include "render/renderer.h"
 #include <filesystem>
 #include <string>
+#include <vector>
+
+namespace hotd3::ui { class GameFont; }
 
 namespace hotd3 {
 
@@ -33,6 +36,7 @@ public:
     void shutdown();
 
     void load_textures(IRenderer* renderer, const std::filesystem::path& extracted_path);
+    void set_font(const ui::GameFont* font) { font_ = font; }
 
     void update(f64 dt);
     void render(IRenderer* renderer);
@@ -46,6 +50,9 @@ public:
 
     void show_boss_health(const std::string& name, f32 health_fraction);
     void hide_boss_health();
+    void render_crosshair_only(IRenderer* renderer) {
+        if (renderer && initialized_) render_crosshair(renderer, p1_);
+    }
 
 private:
     bool initialized_ = false;
@@ -62,9 +69,23 @@ private:
     f32 reload_flash_timer_ = 0.0f;
     bool reload_flash_visible_ = true;
 
-    // Textures
-    TextureHandle sight_p1_tex_{};
-    TextureHandle sight_p2_tex_{};
+    // Textures & font
+    struct SightTile {
+        TextureHandle texture;
+        f32 x = 0.0f;
+        f32 y = 0.0f;
+        f32 w = 0.0f;
+        f32 h = 0.0f;
+    };
+    struct TiledSight {
+        std::vector<SightTile> tiles;
+        f32 total_w = 0.0f;
+        f32 total_h = 0.0f;
+        bool valid() const { return !tiles.empty() && total_w > 0.0f && total_h > 0.0f; }
+    };
+    TiledSight sight_p1_;
+    TiledSight sight_p2_;
+    const ui::GameFont* font_ = nullptr;
 
     void render_player(IRenderer* renderer, const PlayerHudState& player, bool is_p1);
     void render_crosshair(IRenderer* renderer, const PlayerHudState& player);

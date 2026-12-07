@@ -96,6 +96,10 @@ public:
     virtual TextureHandle load_texture(const void* data, u32 width, u32 height,
                                        TextureFormat format) = 0;
     virtual TextureHandle load_texture_from_file(const std::string& path) = 0;
+    virtual TextureHandle create_dynamic_texture(u32 /*width*/, u32 /*height*/,
+                                                 TextureFormat /*format*/) { return {}; }
+    virtual bool          update_texture(TextureHandle /*handle*/, const void* /*data*/,
+                                         u32 /*width*/, u32 /*height*/) { return false; }
     virtual void          destroy_texture(TextureHandle handle) = 0;
 
     // Camera / view
@@ -110,6 +114,9 @@ public:
     // Settings
     virtual void resize(u32 width, u32 height) = 0;
     virtual void set_vsync(bool enabled) = 0;
+
+    // Debug readback (call right before end_frame)
+    virtual bool save_screenshot(const std::string& /*path*/) { return false; }
 };
 
 // ── Factory ──────────────────────────────────────────────────────────────────

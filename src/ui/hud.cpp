@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "ui/hud.h"
+#include "ui/game_font.h"
+#include "ui/bitmap_font.h"
+#include "formats/dds_loader.h"
 #include <cstdio>
 #include <algorithm>
 
@@ -32,15 +35,38 @@ void Hud::shutdown() {
 void Hud::load_textures(IRenderer* renderer, const std::filesystem::path& extracted_path) {
     if (!renderer) return;
 
-    auto p1_path = extracted_path / "SPR" / "DAT_007" / "scr_sight_a1_0000.dds";
-    if (std::filesystem::exists(p1_path)) {
-        sight_p1_tex_ = renderer->load_texture_from_file(p1_path.string());
-    }
+    auto load_sight = [&](const std::string& prefix, TiledSight& out) {
+        out.tiles.clear();
+        out.total_w = 0.0f;
+        out.total_h = 0.0f;
+        f32 cur_x = 0.0f, cur_y = 0.0f, row_h = 0.0f, row_w = 0.0f;
+        for (int idx = 0; idx < 16; ++idx) {
+            char suffix[16];
+            std::snprintf(suffix, sizeof(suffix), "_%04d.dds", idx);
+            auto path = extracted_path / "SPR" / "DAT_007" / (prefix + suffix);
+            if (!std::filesystem::exists(path)) break;
+            auto dds = formats::DdsLoader::load_from_file(path.string());
+            if (!dds.is_valid || dds.pixel_data.empty()) break;
+            TextureHandle tex = renderer->load_texture(dds.pixel_data.data(), dds.width, dds.height, dds.format);
+            if (!tex.valid()) break;
+            const f32 w = static_cast<f32>(dds.width);
+            const f32 h = static_cast<f32>(dds.height);
+            if (row_h == 0.0f) row_h = h;
+            else if (h != row_h || (row_w > 0.0f && cur_x >= row_w)) {
+                if (row_w == 0.0f) row_w = cur_x;
+                cur_x = 0.0f;
+                cur_y += row_h;
+                row_h = h;
+            }
+            out.tiles.push_back({tex, cur_x, cur_y, w, h});
+            cur_x += w;
+            out.total_w = (std::max)(out.total_w, cur_x);
+            out.total_h = (std::max)(out.total_h, cur_y + row_h);
+        }
+    };
 
-    auto p2_path = extracted_path / "SPR" / "DAT_007" / "scr_sight_b1_0000.dds";
-    if (std::filesystem::exists(p2_path)) {
-        sight_p2_tex_ = renderer->load_texture_from_file(p2_path.string());
-    }
+    load_sight("scr_sight_a1", sight_p1_);
+    load_sight("scr_sight_b1", sight_p2_);
 }
 
 void Hud::update(f64 dt) {
@@ -86,7 +112,15 @@ void Hud::render(IRenderer* renderer) {
 
 void Hud::render_player(IRenderer* renderer, const PlayerHudState& player, bool is_p1) {
     f32 base_x = is_p1 ? 40.0f : 1000.0f;
-    f32 base_y = 900.0f;
+    f32 base_y = 880.0f;
+
+    char score_buf[32];
+    std::snprintf(score_buf, sizeof(score_buf), "1P SCORE: %06u", player.score);
+    if (font_ && font_->has_glyphs()) {
+        font_->draw(renderer, base_x, base_y - 36.0f, 26.0f, score_buf, Color::white());
+    } else {
+        ui::draw_text(renderer, base_x, base_y - 32.0f, 3.0f, score_buf, Color::white());
+    }
 
     // Draw life bar / indicators
     for (u32 i = 0; i < player.lives; ++i) {
@@ -102,8 +136,13 @@ void Hud::render_player(IRenderer* renderer, const PlayerHudState& player, bool 
 
     // Flash RELOAD prompt
     if (player.show_reload_prompt && reload_flash_visible_) {
-        RectF reload_bg{ base_x, base_y - 40.0f, 140.0f, 30.0f };
+        RectF reload_bg{ base_x, base_y - 76.0f, 176.0f, 34.0f };
         renderer->draw_rect(reload_bg, Color::red(), true);
+        if (font_ && font_->has_glyphs()) {
+            font_->draw(renderer, base_x + 12.0f, base_y - 72.0f, 26.0f, "RELOAD!", Color::white());
+        } else {
+            ui::draw_text(renderer, base_x + 14.0f, base_y - 69.0f, 3.0f, "RELOAD!", Color::white());
+        }
     }
 }
 
@@ -111,14 +150,20 @@ void Hud::render_crosshair(IRenderer* renderer, const PlayerHudState& player) {
     f32 cx = player.crosshair_pos.x;
     f32 cy = player.crosshair_pos.y;
 
-    TextureHandle tex = (&player == &p1_) ? sight_p1_tex_ : sight_p2_tex_;
-    if (tex.valid()) {
-        Sprite sprite{};
-        sprite.texture = tex;
-        sprite.size = { 48.0f, 48.0f };
-        sprite.origin = { 24.0f, 24.0f };
-        sprite.tint = Color::white();
-        renderer->draw_sprite(sprite, { cx, cy });
+    const TiledSight& sight = (&player == &p1_) ? sight_p1_ : sight_p2_;
+    if (sight.valid()) {
+        const f32 target_size = 48.0f;
+        const f32 sx = target_size / sight.total_w;
+        const f32 sy = target_size / sight.total_h;
+        const f32 ox = cx - target_size * 0.5f;
+        const f32 oy = cy - target_size * 0.5f;
+        for (const auto& t : sight.tiles) {
+            Sprite sprite{};
+            sprite.texture = t.texture;
+            sprite.size = { t.w * sx, t.h * sy };
+            sprite.tint = Color::white();
+            renderer->draw_sprite(sprite, { ox + t.x * sx, oy + t.y * sy });
+        }
         return;
     }
 

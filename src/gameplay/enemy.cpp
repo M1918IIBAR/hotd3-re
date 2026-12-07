@@ -14,6 +14,7 @@ void Enemy::init(u32 enemy_id, EnemyType enemy_type, const Vec3& spawn_pos) {
     velocity = { 0.0f, 0.0f, 0.0f };
     state    = EnemyAIState::Approach;
     state_timer = 0.0f;
+    anim_time = static_cast<f32>(enemy_id % 7) * 0.27f;
     death_fade_timer = 0.0f;
     active   = true;
     is_boss  = (enemy_type == EnemyType::BossDeath);
@@ -93,6 +94,7 @@ void Enemy::update(f64 dt, const Vec3& player_pos, bool& out_did_attack) {
 
     f32 fdt = static_cast<f32>(dt);
     state_timer += fdt;
+    anim_time += fdt;
 
     if (state == EnemyAIState::Dead) {
         death_fade_timer += fdt;

@@ -11,6 +11,10 @@ namespace hotd3 {
 InputManager::InputManager() {
     std::memset(player_states_, 0, sizeof(player_states_));
     std::memset(prev_states_, 0, sizeof(prev_states_));
+    for (u32 p = 0; p < MAX_PLAYERS; ++p) {
+        player_states_[p].cursor_pos = { 0.5f, 0.5f };
+        player_states_[p].gun_on_screen = true;
+    }
 }
 
 InputManager::~InputManager() {
@@ -78,7 +82,7 @@ void InputManager::process_event(const SDL_Event& event) {
 
         case SDL_KEYDOWN: {
             auto key = event.key.keysym.sym;
-            if (key == SDLK_RETURN || key == SDLK_KP_ENTER)
+            if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE)
                 p1.buttons[static_cast<u32>(Button::Start)] = true;
             if (key == SDLK_c)
                 p1.buttons[static_cast<u32>(Button::Coin)] = true;
@@ -86,20 +90,20 @@ void InputManager::process_event(const SDL_Event& event) {
                 p1.buttons[static_cast<u32>(Button::Service)] = true;
             if (key == SDLK_F2)
                 p1.buttons[static_cast<u32>(Button::Test)] = true;
-            if (key == SDLK_UP)
+            if (key == SDLK_UP || key == SDLK_w)
                 p1.buttons[static_cast<u32>(Button::Up)] = true;
-            if (key == SDLK_DOWN)
+            if (key == SDLK_DOWN || key == SDLK_s)
                 p1.buttons[static_cast<u32>(Button::Down)] = true;
-            if (key == SDLK_LEFT)
+            if (key == SDLK_LEFT || key == SDLK_a)
                 p1.buttons[static_cast<u32>(Button::Left)] = true;
-            if (key == SDLK_RIGHT)
+            if (key == SDLK_RIGHT || key == SDLK_d)
                 p1.buttons[static_cast<u32>(Button::Right)] = true;
             break;
         }
 
         case SDL_KEYUP: {
             auto key = event.key.keysym.sym;
-            if (key == SDLK_RETURN || key == SDLK_KP_ENTER)
+            if (key == SDLK_RETURN || key == SDLK_KP_ENTER || key == SDLK_SPACE)
                 p1.buttons[static_cast<u32>(Button::Start)] = false;
             if (key == SDLK_c)
                 p1.buttons[static_cast<u32>(Button::Coin)] = false;
@@ -107,13 +111,13 @@ void InputManager::process_event(const SDL_Event& event) {
                 p1.buttons[static_cast<u32>(Button::Service)] = false;
             if (key == SDLK_F2)
                 p1.buttons[static_cast<u32>(Button::Test)] = false;
-            if (key == SDLK_UP)
+            if (key == SDLK_UP || key == SDLK_w)
                 p1.buttons[static_cast<u32>(Button::Up)] = false;
-            if (key == SDLK_DOWN)
+            if (key == SDLK_DOWN || key == SDLK_s)
                 p1.buttons[static_cast<u32>(Button::Down)] = false;
-            if (key == SDLK_LEFT)
+            if (key == SDLK_LEFT || key == SDLK_a)
                 p1.buttons[static_cast<u32>(Button::Left)] = false;
-            if (key == SDLK_RIGHT)
+            if (key == SDLK_RIGHT || key == SDLK_d)
                 p1.buttons[static_cast<u32>(Button::Right)] = false;
             break;
         }

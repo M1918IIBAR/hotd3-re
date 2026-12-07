@@ -1,140 +1,126 @@
-# hotd3-re — The House of the Dead III: Reverse Engineered
+# hotd3-re — The House of the Dead III: Modern Port
 
 <p align="center">
-  <strong>An open-source, clean-room reverse engineering of The House of the Dead III (PC, 2005)</strong><br>
-  <em>64-bit native · DirectX 11 / Vulkan · Cross-platform</em>
+  <strong>An open-source modern port & static-recompilation runtime for The House of the Dead III (PC, 2005)</strong><br>
+  <em>64-bit native · DirectX 11 / SDL2 · Static Recompilation + Native Engine Shims</em>
 </p>
 
 ---
 
 Completing the trilogy alongside:
-- 🧟 [**ReWrithe**](https://github.com/TawhidI-602/The-House-of-the-Dead-ReWrithe) — The House of the Dead (1996/1998)
-- 🧟 [**hotd2-re**](https://github.com/GitFist/hotd2-re) — The House of the Dead 2
+- 🧟 [**ReWrithe**](https://github.com/TawhidI-602/The-House-of-the-Dead-ReWrithe) — *The House of the Dead* (1996/1998)
+- 🧟 [**hotd2-re**](https://github.com/GitFist/hotd2-re) — *The House of the Dead 2* & *The Typing of the Dead*
 
 ## About
 
-**hotd3-re** is a reverse-engineered reimplementation of *The House of the Dead III* PC port (`hod3pc.exe`). The goal is to produce a fully playable, modern, 64-bit native executable that:
+**hotd3-re** aims to be a faithful, modern native port of *The House of the Dead III* PC (`hod3pc.exe`)—built using **static recompilation paired with modern OS/GPU shims** (the same approach pioneered by `hotd2-re`), rather than a loose fan remake.
 
-- 🖥️ Runs natively on **Windows, Linux, and macOS**
-- 🎮 Supports **DX11 and Vulkan** rendering backends
-- 🔫 Has first-class **light-gun support** (Sinden, GUN4IR, AimTrak)
-- 📺 Supports **arbitrary resolutions**, widescreen, ultrawide, and 4K/8K
-- ⚡ Runs at **unlocked framerates** with proper frame pacing
-- 🕹️ Offers both **arcade-accurate** and **enhanced** modes
+Because the core game logic is lifted directly from `hod3pc.exe` onto our reusable SDL2 / DirectX 11 / ADX / Sofdec shim layer, the port targets 1:1 original gameplay, animations, AI, bosses, scripts, and presentation while unlocking modern enhancements:
+
+- 🖥️ **Modern Windows (x64) native host** with DirectX 11 rendering (plus experimental Vulkan scaffolding)
+- 🎬 **Native `.SFD` & `.ADX` media pipeline** (custom CRI Sofdec MPEG-1 + ADX demuxer—no legacy codecs or overlays required)
+- 🎮 **Modern controls** — raw mouse, light guns (Sinden, GUN4IR, AimTrak), gamepads, and keyboard
+- 📺 **Widescreen, high-resolution scaling, and unlocked/smoothed frame pacing**
+- 🌐 **LAN / Online Co-op (long-term goal)** — deterministic UDP lockstep/rollback networking instead of legacy DirectPlay
+- ⌨️ ***The Typing of the Dead 2* Bundle (long-term goal)** — run the 2008 Japan-exclusive PC title (built on the *HOTD3* engine) on the same shared shim runtime alongside *HOTD3*
 
 ## ⚠️ Legal Notice
 
-This repository contains **only original source code** written by the project contributors. **No copyrighted game assets, data files, textures, models, sounds, or videos from Sega are included.**
+This repository contains **only original source code, shims, format parsers, and reverse-engineering documentation**. **No copyrighted game assets, binaries, textures, models, sounds, or videos from Sega are included.**
 
-To run hotd3-re, you must supply your own legally obtained copy of *The House of the Dead III* for PC. The setup utility will read and validate your game files.
+To run `hotd3-re`, you must supply your own legally obtained copy of *The House of the Dead III* for PC (or ISO/disc files). The built-in setup installer validates and extracts your local data files at runtime.
 
 ## Building
 
 ### Prerequisites
 
 - **CMake** 3.20+
-- **C++20** compatible compiler (MSVC 2022, GCC 12+, Clang 15+)
-- **SDL2** development libraries
-- **DirectX 11** SDK (Windows, included with Windows SDK)
-- **Vulkan SDK** (optional, for Vulkan backend)
+- **C++20** compiler (MSVC 2022+ on Windows)
+- **SDL2** development libraries (`vcpkg install sdl2:x64-windows` or system SDL2)
+- **DirectX 11** SDK (included with Windows SDK)
+- **Vulkan SDK** *(optional, experimental)*
 
-### Build Steps
+### Build Steps (Windows)
 
-```bash
+```powershell
 # Clone the repository
-git clone https://github.com/YOUR_USERNAME/hotd3-re.git
+git clone https://github.com/M1918IIBAR/hotd3-re.git
 cd hotd3-re
 
 # Configure (DX11 on Windows)
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 
-# Configure (Vulkan on any platform)
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DHOTD3_BUILD_VULKAN=ON -DHOTD3_BUILD_DX11=OFF
-
 # Build
 cmake --build build --config Release
 
-# Run (after providing game files)
-./build/hotd3-re --game-data /path/to/your/hotd3/files
-```
-
-### vcpkg (Windows)
-```bash
-vcpkg install sdl2:x64-windows
-cmake -B build -DCMAKE_TOOLCHAIN_FILE=[vcpkg root]/scripts/buildsystems/vcpkg.cmake
+# Run (after placing or pointing to your legal HOTD3 PC data / ISO)
+.\build\Release\hotd3-re.exe --game-data path\to\hotd3\game_data
 ```
 
 ## Project Structure
 
 ```
 hotd3-re/
-├── docs/                    # RE documentation, memory maps, format specs
-├── tools/                   # Asset extractor, Ghidra scripts
-│   ├── asset-extractor/     # Extract & inspect original game data files
-│   └── ghidra-scripts/      # Automated analysis scripts for Ghidra
+├── docs/                    # hod3pc.exe RE notes, memory map, binary format specs
+├── tools/                   # Asset extractor & Ghidra analysis scripts
+├── third_party/             # MIT libraries (pl_mpeg.h extended for CRI IDCPREC=3 SFD)
 ├── src/
 │   ├── main.cpp             # Entry point
-│   ├── core/                # Game loop, state machine, timer, config
-│   ├── render/              # Abstracted rendering
-│   │   ├── renderer.h       # Abstract renderer interface
-│   │   ├── dx11/            # DirectX 11 backend
-│   │   ├── vulkan/          # Vulkan backend
-│   │   └── common/          # Shared vertex formats, shader defs
-│   ├── audio/               # Sound engine (OpenAL Soft)
-│   ├── input/               # Input abstraction (mouse, gun, gamepad)
-│   ├── physics/             # Hit detection, raycasting
-│   ├── scene/               # Chapter/level management
-│   ├── ui/                  # HUD, menus, credit system
-│   ├── video/               # FMV/cutscene playback
-│   └── formats/             # Original data file parsers
-├── assets/                  # YOUR game files go here (gitignored)
-├── lib/                     # Third-party dependencies
+│   ├── core/                # Host loop, state machine, config, asset installer
+│   ├── render/              # Abstract renderer + DirectX 11 backend (+ Vulkan WIP)
+│   ├── audio/               # SDL2 mixer, CRI ADX decoder, AIFF/WAV loaders
+│   ├── input/               # Mouse, keyboard, light-gun & controller abstraction
+│   ├── physics/             # Raycasting & collider helpers
+│   ├── scene/               # Early prototype stage loader & FCV/EVTBL driver
+│   ├── gameplay/            # Early prototype enemy & MOT driver
+│   ├── ui/                  # HUD & SPR/DAT_009 bitmap font loader
+│   ├── video/               # CRI Sofdec (.SFD) MPEG-1 + ADX demuxer & VideoPlayer
+│   └── formats/             # Clean-room parsers (AFS, DDS, XMX, FCV, EVTBL, MOT)
+├── assets/                  # Local game files only (gitignored, never committed)
 ├── CMakeLists.txt
 └── README.md
 ```
 
-## Status
+## Architecture & Roadmap
 
-> 🚧 **Active Development** — Phase 1 (Engine Core & Asset Pipeline)
+### Phase 1 — Host Shims, Format Tooling, & Prototype Bring-Up *(Completed)*
+- [x] Binary analysis & format documentation ([docs/formats_re.md](docs/formats_re.md), [docs/file_formats.md](docs/file_formats.md), [docs/memory_map.md](docs/memory_map.md))
+- [x] Legal-copy asset installer & AFS/InstallShield extraction ([src/core/asset_installer.cpp](src/core/asset_installer.cpp))
+- [x] Clean-room parsers for `AFS`, `DDS`, `XMX` (`RTAM`/`MNXT`), `FCV`, `EVTBL.BIN`, `MOT`, and `ADX`
+- [x] DirectX 11 rendering backend with dynamic texture streaming & `--verify-frames` screenshot harness
+- [x] Fullscreen `.SFD` FMV playback (`TITLE_US_CS.SFD` + `CHAPTER0..5_US.SFD`) with mixed 48 kHz ADX audio
+- [x] Prototype engine bring-up validating asset loading, audio mixing, menus, and multi-stage rendering
 
-- [x] Data file format documentation (`docs/file_formats.md`)
-- [x] Asset extractor tool & archive unpacking (`tools/extract_assets.ps1`)
-- [x] Clean-room format parsers: Sega AFS, DDS textures, Chihiro XMX models (`src/formats/`)
-- [x] Skeleton engine with SDL2 window (`src/core/`, `src/main.cpp`)
-- [x] DX11 rendering backend & shader pipeline (`src/render/dx11/`)
-- [x] Game state machine (`src/core/state_machine.h`)
-- [x] Input system with mouse & light gun abstraction (`src/input/`)
-- [x] Audio engine subsystem (`src/audio/`)
-- [x] Rails camera & scene manager (`src/scene/`)
-- [x] HUD, ammo shells, crosshairs & boss health bar (`src/ui/`)
-- [x] Hit detection & shotgun raycasting (`src/physics/`)
-- [x] Binary analysis and function labeling in Ghidra
-- [x] Title screen rendering & attract mode video playback
-- [x] Gameplay systems & enemy AI
-- [x] Working Windows build (MSVC + CMake + SDL2 + DX11)
-- [ ] Runtime debugging & visual/gameplay verification *(in progress)*
-- [x] Vulkan rendering backend *(implemented; pending SDK compile)*
-- [ ] Cross-platform builds *(deferred until Windows build is working)*
+### Phase 2 — Static Recompilation Runtime & OS/D3D8 Shims *(Next)*
+> Pivoting from prototype gameplay scripts to a true **static-recompilation port** of `hod3pc.exe` (x86 PE: ~1.32 MB `.text`, 8 DLL imports: `d3d8`, `DINPUT8`, `DSOUND`, `WINMM`, `KERNEL32`, `USER32`, `GDI32`, `ADVAPI32`).
 
-## Contributing
+- [ ] Host baseline fixes: `.aif` audio decoding for `assets/game_data/media/*.aif` and double-shutdown guard
+- [ ] Static recompilation pipeline lifting `hod3pc.exe` into native code with an isolated guest `.data`/heap arena
+- [ ] `IDirect3D8` / `IDirect3DDevice8` -> DirectX 11 shim (fixed-function transforms, lighting, fog, alpha test/blend, FVF streams)
+- [ ] `IDirectInput8` / Win32 input -> SDL2 shim backed by a 2-player deterministic input buffer
+- [ ] `IDirectSound` / `WINMM` timers / file & registry VFS -> `AudioManager` & `ConfigManager`
+- [ ] Hook `PSFD*` Sofdec playback calls directly to `VideoPlayer` / `SfdDemuxer`
 
-Contributions are welcome! Key areas where help is needed:
+### Phase 3 — 1:1 Game Bring-Up & Verification
+- [ ] Boot through original Sega logo -> Attract FMV -> Title -> Main Menu -> Story Chapters 1–5 -> Bosses -> Rankings
+- [ ] Verify frame-accurate camera curves, skeletal `MOT` animations, `EVTBL` scripts, `SPRTBL` UI, and gore/weak-spots
 
-1. **Reverse engineering** — Analyzing `hod3pc.exe` in Ghidra/IDA and documenting functions
-2. **Data format research** — Understanding original texture, model, sound, and level formats
-3. **Rendering** — Implementing DX11/Vulkan backends
-4. **Testing** — Comparing behavior against the original game
+### Phase 4 — Modern QoL & LAN / Online Co-op
+- [ ] Deterministic tick/RNG lock + guest `.data` state CRC check for desync detection
+- [ ] UDP LAN / P2P lockstep co-op (no DirectPlay)
+- [ ] True widescreen FOV & aspect-correct HUD, internal resolution scaling, light-gun / gyro calibration, extra modes
 
-Please see [CONTRIBUTING.md](CONTRIBUTING.md) for guidelines.
+### Phase 5 — *The Typing of the Dead 2* Integration
+- [ ] Lift *The Typing of the Dead 2* (2008 JP PC) onto the shared static-recomp shim runtime
+- [ ] Add Shift-JIS / locale virtualization and raw keyboard typing bridge + optional translation hooks
+- [ ] Unified game selector launcher (*HOTD3* + *TotD2*)
 
 ## Acknowledgements
 
-- [**Hotd3pc_ArcadeMod**](https://github.com/argonlefou/Hotd3pc_ArcadeMod) by argonlefou — Extensive prior RE work on the HOTD3 PC binary
-- [**ReWrithe**](https://github.com/TawhidI-602/The-House-of-the-Dead-ReWrithe) by TawhidI-602 — Inspiration and reference for HOTD1
-- [**hotd2-re**](https://github.com/GitFist/hotd2-re) by GitFist — Companion project for HOTD2
+- [**Hotd3pc_ArcadeMod**](https://github.com/argonlefou/Hotd3pc_ArcadeMod) by argonlefou — Prior RE work on the *HOTD3* PC binary
+- [**ReWrithe**](https://github.com/TawhidI-602/The-House-of-the-Dead-ReWrithe) by TawhidI-602 — Inspiration and reference for *HOTD1*
+- [**hotd2-re**](https://github.com/GitFist/hotd2-re) by GitFist — Reference for static recompilation, online co-op, and *TotD* bundling
 
 ## License
 
-This project is licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE) for details.
-
-The source code in this repository is entirely original work. No Sega copyrighted materials are included.
+This project is licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE) for details. `third_party/pl_mpeg.h` is MIT-licensed.

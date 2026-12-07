@@ -45,6 +45,7 @@ struct Enemy {
     f32 attack_windup_time = 0.9f;
 
     f32 state_timer = 0.0f;
+    f32 anim_time = 0.0f;
     f32 death_fade_timer = 0.0f;
     bool active = true;
     bool is_boss = false;

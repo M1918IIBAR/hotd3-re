@@ -38,6 +38,8 @@ assets/*
 # System & temporary files
 *.tmp
 *.log
+config.ini
+highscores.dat
 Thumbs.db
 .DS_Store
 

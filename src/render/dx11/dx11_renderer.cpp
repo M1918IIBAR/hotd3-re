@@ -10,6 +10,9 @@
 #include <SDL.h>
 #include <SDL_syswm.h>
 #include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <vector>
 #include <algorithm>
 
 namespace hotd3 {
@@ -104,6 +107,7 @@ void DX11Renderer::shutdown() {
     basic_vs_.Reset();
     basic_ps_.Reset();
     sampler_linear_.Reset();
+    sampler_clamp_.Reset();
     blend_state_.Reset();
     depth_state_2d_.Reset();
     depth_state_.Reset();
@@ -261,17 +265,23 @@ bool DX11Renderer::create_pipeline_state() {
     blend_desc.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
     device_->CreateBlendState(&blend_desc, &blend_state_);
 
-    // Sampler (linear filtering with anisotropic, clamped to prevent tile seams)
+    // Samplers (linear/anisotropic: WRAP for 3D geometry, CLAMP for 2D tile sprites)
     D3D11_SAMPLER_DESC samp_desc{};
     samp_desc.Filter         = D3D11_FILTER_ANISOTROPIC;
     samp_desc.MaxAnisotropy  = 16;
-    samp_desc.AddressU       = D3D11_TEXTURE_ADDRESS_CLAMP;
-    samp_desc.AddressV       = D3D11_TEXTURE_ADDRESS_CLAMP;
-    samp_desc.AddressW       = D3D11_TEXTURE_ADDRESS_CLAMP;
+    samp_desc.AddressU       = D3D11_TEXTURE_ADDRESS_WRAP;
+    samp_desc.AddressV       = D3D11_TEXTURE_ADDRESS_WRAP;
+    samp_desc.AddressW       = D3D11_TEXTURE_ADDRESS_WRAP;
     samp_desc.ComparisonFunc = D3D11_COMPARISON_NEVER;
     samp_desc.MinLOD         = 0;
     samp_desc.MaxLOD         = D3D11_FLOAT32_MAX;
     device_->CreateSamplerState(&samp_desc, &sampler_linear_);
+
+    D3D11_SAMPLER_DESC clamp_desc = samp_desc;
+    clamp_desc.AddressU = D3D11_TEXTURE_ADDRESS_CLAMP;
+    clamp_desc.AddressV = D3D11_TEXTURE_ADDRESS_CLAMP;
+    clamp_desc.AddressW = D3D11_TEXTURE_ADDRESS_CLAMP;
+    device_->CreateSamplerState(&clamp_desc, &sampler_clamp_);
 
     return true;
 }
@@ -438,6 +448,7 @@ void DX11Renderer::begin_frame(const Color& clear_color) {
     context_->OMSetRenderTargets(1, rtv_.GetAddressOf(), dsv_.Get());
     context_->RSSetState(rasterizer_state_.Get());
     context_->OMSetDepthStencilState(depth_state_.Get(), 0);
+    context_->PSSetSamplers(0, 1, sampler_linear_.GetAddressOf());
 
     float blend_factor[4] = {0, 0, 0, 0};
     context_->OMSetBlendState(blend_state_.Get(), blend_factor, 0xFFFFFFFF);
@@ -542,6 +553,7 @@ void DX11Renderer::draw_mesh(MeshHandle mesh, const Mat4& transform,
 
     context_->RSSetState(rasterizer_state_.Get());
     context_->OMSetDepthStencilState(depth_state_.Get(), 0);
+    context_->PSSetSamplers(0, 1, sampler_linear_.GetAddressOf());
 
     Mat4 mvp = mul_mat4(mul_mat4(transform, view_matrix_), proj_matrix_);
     update_object_constants(mvp, Color::white());
@@ -576,6 +588,7 @@ void DX11Renderer::draw_quad_2d(const RectF& rect, const Color& color, TextureHa
 
     context_->RSSetState(rasterizer_state_2d_.Get());
     context_->OMSetDepthStencilState(depth_state_2d_.Get(), 0);
+    context_->PSSetSamplers(0, 1, sampler_clamp_.GetAddressOf());
 
     Mat4 model = Mat4::identity();
     model.m[0][0] = rect.w;
@@ -673,6 +686,53 @@ TextureHandle DX11Renderer::load_texture_from_file(const std::string& path) {
     return load_texture(parsed.pixel_data.data(), parsed.width, parsed.height, parsed.format);
 }
 
+TextureHandle DX11Renderer::create_dynamic_texture(u32 width, u32 height, TextureFormat format) {
+    if (!device_ || width == 0 || height == 0) return {};
+    DXGI_FORMAT dxgi_fmt = get_dxgi_format(format);
+    if (dxgi_fmt == DXGI_FORMAT_UNKNOWN) return {};
+
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = width;
+    desc.Height = height;
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.Format = dxgi_fmt;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+    ComPtr<ID3D11Texture2D> tex;
+    HRESULT hr = device_->CreateTexture2D(&desc, nullptr, &tex);
+    if (FAILED(hr)) {
+        std::fprintf(stderr, "[DX11] Failed to create dynamic Texture2D (hr=0x%08X)\n", static_cast<unsigned int>(hr));
+        return {};
+    }
+
+    ComPtr<ID3D11ShaderResourceView> srv;
+    hr = device_->CreateShaderResourceView(tex.Get(), nullptr, &srv);
+    if (FAILED(hr)) {
+        return {};
+    }
+
+    TextureHandle h;
+    h.id = next_texture_id_++;
+    textures_[h.id] = srv;
+    return h;
+}
+
+bool DX11Renderer::update_texture(TextureHandle handle, const void* data, u32 width, u32 height) {
+    if (!context_ || !handle.valid() || !data || width == 0 || height == 0) return false;
+    auto it = textures_.find(handle.id);
+    if (it == textures_.end() || !it->second) return false;
+
+    ComPtr<ID3D11Resource> res;
+    it->second->GetResource(&res);
+    if (!res) return false;
+
+    context_->UpdateSubresource(res.Get(), 0, nullptr, data, width * 4, 0);
+    return true;
+}
+
 void DX11Renderer::destroy_texture(TextureHandle handle) {
     if (!handle.valid()) return;
     textures_.erase(handle.id);
@@ -719,6 +779,120 @@ void DX11Renderer::resize(u32 width, u32 height) {
 
 void DX11Renderer::set_vsync(bool enabled) {
     vsync_ = enabled;
+}
+
+bool DX11Renderer::save_screenshot(const std::string& path) {
+    if (!device_ || !context_ || !swap_chain_) return false;
+
+    ComPtr<ID3D11Texture2D> back_buffer;
+    if (FAILED(swap_chain_->GetBuffer(0, IID_PPV_ARGS(&back_buffer))) || !back_buffer) {
+        return false;
+    }
+
+    D3D11_TEXTURE2D_DESC desc{};
+    back_buffer->GetDesc(&desc);
+    desc.Usage = D3D11_USAGE_STAGING;
+    desc.BindFlags = 0;
+    desc.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    desc.MiscFlags = 0;
+
+    ComPtr<ID3D11Texture2D> staging;
+    if (FAILED(device_->CreateTexture2D(&desc, nullptr, &staging)) || !staging) {
+        return false;
+    }
+
+    context_->CopyResource(staging.Get(), back_buffer.Get());
+
+    D3D11_MAPPED_SUBRESOURCE mapped{};
+    if (FAILED(context_->Map(staging.Get(), 0, D3D11_MAP_READ, 0, &mapped))) {
+        return false;
+    }
+
+    const u32 w = desc.Width;
+    const u32 h = desc.Height;
+    const u8* src = static_cast<const u8*>(mapped.pData);
+
+    // Build uncompressed PNG scanlines (filter byte 0 + RGBA per row)
+    std::vector<u8> raw;
+    raw.reserve(static_cast<size_t>(h) * (1 + static_cast<size_t>(w) * 4));
+    for (u32 y = 0; y < h; ++y) {
+        raw.push_back(0);
+        const u8* row = src + static_cast<size_t>(y) * mapped.RowPitch;
+        if (desc.Format == DXGI_FORMAT_B8G8R8A8_UNORM) {
+            for (u32 x = 0; x < w; ++x) {
+                raw.push_back(row[x * 4 + 2]);
+                raw.push_back(row[x * 4 + 1]);
+                raw.push_back(row[x * 4 + 0]);
+                raw.push_back(255);
+            }
+        } else {
+            for (u32 x = 0; x < w; ++x) {
+                raw.push_back(row[x * 4 + 0]);
+                raw.push_back(row[x * 4 + 1]);
+                raw.push_back(row[x * 4 + 2]);
+                raw.push_back(255);
+            }
+        }
+    }
+    context_->Unmap(staging.Get(), 0);
+
+    auto push_be32 = [](std::vector<u8>& out, u32 v) {
+        out.push_back(static_cast<u8>((v >> 24) & 0xFF));
+        out.push_back(static_cast<u8>((v >> 16) & 0xFF));
+        out.push_back(static_cast<u8>((v >> 8) & 0xFF));
+        out.push_back(static_cast<u8>(v & 0xFF));
+    };
+    auto append_chunk = [&](std::vector<u8>& out, const char* tag, const std::vector<u8>& payload) {
+        push_be32(out, static_cast<u32>(payload.size()));
+        const size_t crc_start = out.size();
+        out.insert(out.end(), tag, tag + 4);
+        out.insert(out.end(), payload.begin(), payload.end());
+        u32 crc = 0xFFFFFFFFu;
+        for (size_t i = crc_start; i < out.size(); ++i) {
+            crc ^= out[i];
+            for (int bit = 0; bit < 8; ++bit) {
+                crc = (crc >> 1) ^ (0xEDB88320u & (0u - (crc & 1u)));
+            }
+        }
+        push_be32(out, ~crc);
+    };
+
+    std::vector<u8> png{137, 80, 78, 71, 13, 10, 26, 10};
+    std::vector<u8> ihdr;
+    push_be32(ihdr, w);
+    push_be32(ihdr, h);
+    ihdr.insert(ihdr.end(), {8, 6, 0, 0, 0});
+    append_chunk(png, "IHDR", ihdr);
+
+    // Stored DEFLATE stream (zlib header + uncompressed 65535-byte blocks + Adler-32)
+    std::vector<u8> zlib{0x78, 0x01};
+    for (size_t at = 0; at < raw.size();) {
+        const size_t n = (std::min)(static_cast<size_t>(65535), raw.size() - at);
+        const bool last = (at + n == raw.size());
+        const u16 len = static_cast<u16>(n);
+        const u16 nlen = static_cast<u16>(~len);
+        zlib.push_back(last ? 1 : 0);
+        zlib.push_back(static_cast<u8>(len & 0xFF));
+        zlib.push_back(static_cast<u8>((len >> 8) & 0xFF));
+        zlib.push_back(static_cast<u8>(nlen & 0xFF));
+        zlib.push_back(static_cast<u8>((nlen >> 8) & 0xFF));
+        zlib.insert(zlib.end(), raw.begin() + static_cast<ptrdiff_t>(at),
+                    raw.begin() + static_cast<ptrdiff_t>(at + n));
+        at += n;
+    }
+    u32 a = 1, b = 0;
+    for (u8 c : raw) {
+        a = (a + c) % 65521u;
+        b = (b + a) % 65521u;
+    }
+    push_be32(zlib, (b << 16) | a);
+    append_chunk(png, "IDAT", zlib);
+    append_chunk(png, "IEND", {});
+
+    std::ofstream ofs(path, std::ios::binary);
+    if (!ofs.is_open()) return false;
+    ofs.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+    return ofs.good();
 }
 
 void DX11Renderer::release_render_target() {

@@ -688,9 +688,9 @@ bool VulkanRenderer::create_descriptor_resources() {
     sci.magFilter    = VK_FILTER_LINEAR;
     sci.minFilter    = VK_FILTER_LINEAR;
     sci.mipmapMode   = VK_SAMPLER_MIPMAP_MODE_LINEAR;
-    sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_REPEAT;
-    sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_REPEAT;
+    sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
+    sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
     sci.maxAnisotropy = 1.0f;
 
     return vkCreateSampler(device_, &sci, nullptr, &sampler_linear_) == VK_SUCCESS;
@@ -841,10 +841,10 @@ bool VulkanRenderer::create_default_resources() {
 
     MeshData quad;
     quad.vertices = {
-        {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}, Color::white()},
-        {{1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f}, Color::white()},
-        {{1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 1.0f}, Color::white()},
-        {{0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f}, Color::white()},
+        {{0.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 1.0f}, Color::white()},
+        {{1.0f, 0.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 1.0f}, Color::white()},
+        {{1.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {1.0f, 0.0f}, Color::white()},
+        {{0.0f, 1.0f, 0.0f}, {0.0f, 0.0f, 1.0f}, {0.0f, 0.0f}, Color::white()},
     };
     quad.indices = {0, 1, 2, 0, 2, 3};
     unit_quad_mesh_ = upload_mesh(quad);

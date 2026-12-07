@@ -119,10 +119,13 @@ set(SCENE_HEADERS
 # UI / HUD
 set(UI_SOURCES
     src/ui/hud.cpp
+    src/ui/game_font.cpp
 )
 
 set(UI_HEADERS
     src/ui/hud.h
+    src/ui/game_font.h
+    src/ui/bitmap_font.h
 )
 
 # File format parsers
@@ -131,6 +134,9 @@ set(FORMAT_SOURCES
     src/formats/afs_archive.cpp
     src/formats/dds_loader.cpp
     src/formats/xmx_loader.cpp
+    src/formats/fcv_loader.cpp
+    src/formats/evtbl_loader.cpp
+    src/formats/mot_loader.cpp
 )
 
 set(FORMAT_HEADERS
@@ -138,15 +144,20 @@ set(FORMAT_HEADERS
     src/formats/afs_archive.h
     src/formats/dds_loader.h
     src/formats/xmx_loader.h
+    src/formats/fcv_loader.h
+    src/formats/evtbl_loader.h
+    src/formats/mot_loader.h
 )
 
 # Video / FMV playback
 set(VIDEO_SOURCES
     src/video/video_player.cpp
+    src/video/sfd_demuxer.cpp
 )
 
 set(VIDEO_HEADERS
     src/video/video_player.h
+    src/video/sfd_demuxer.h
 )
 
 # Physics / hit detection
@@ -197,6 +208,7 @@ add_executable(hotd3-re
 target_include_directories(hotd3-re PRIVATE
     ${CMAKE_SOURCE_DIR}/src
     ${CMAKE_SOURCE_DIR}/lib
+    ${CMAKE_SOURCE_DIR}/third_party
 )
 
 # ── DX11 backend ─────────────────────────────────────────────────────────────
