@@ -56,6 +56,7 @@ endif()
 set(CORE_SOURCES
     src/core/game.cpp
     src/core/asset_installer.cpp
+    src/core/setup_wizard.cpp
     src/core/state_machine.cpp
     src/core/timer.cpp
     src/core/config.cpp
@@ -64,6 +65,7 @@ set(CORE_SOURCES
 set(CORE_HEADERS
     src/core/game.h
     src/core/asset_installer.h
+    src/core/setup_wizard.h
     src/core/state_machine.h
     src/core/timer.h
     src/core/config.h
@@ -211,6 +213,15 @@ target_include_directories(hotd3-re PRIVATE
     ${CMAKE_SOURCE_DIR}/third_party
 )
 
+if(WIN32)
+    target_link_libraries(hotd3-re PRIVATE
+        comdlg32
+        comctl32
+        shell32
+        ole32
+    )
+endif()
+
 # ── DX11 backend ─────────────────────────────────────────────────────────────
 if(HOTD3_BUILD_DX11 AND WIN32)
     target_sources(hotd3-re PRIVATE
@@ -221,7 +232,6 @@ if(HOTD3_BUILD_DX11 AND WIN32)
         d3d11
         dxgi
         d3dcompiler
-        comdlg32
     )
     target_compile_definitions(hotd3-re PRIVATE HOTD3_HAS_DX11)
     message(STATUS "DirectX 11 backend: ENABLED")
@@ -293,6 +303,34 @@ if(HOTD3_BUILD_TOOLS)
         ${CMAKE_SOURCE_DIR}/src
     )
     message(STATUS "Asset extraction tools: ENABLED")
+endif()
+
+# ── Setup & Verification GUI utility ─────────────────────────────────────────
+if(WIN32)
+    add_executable(hotd3-setup WIN32
+        src/core/setup_main.cpp
+        src/core/setup_wizard.cpp
+        src/core/setup_wizard.h
+        src/core/asset_installer.cpp
+        src/core/asset_installer.h
+        src/core/config.cpp
+        src/core/config.h
+        src/core/types.h
+        src/formats/afs_archive.cpp
+        src/formats/afs_archive.h
+    )
+    target_include_directories(hotd3-setup PRIVATE
+        ${CMAKE_SOURCE_DIR}/src
+    )
+    target_link_libraries(hotd3-setup PRIVATE
+        comctl32
+        comdlg32
+        shell32
+        ole32
+    )
+    if(MSVC)
+        target_compile_options(hotd3-setup PRIVATE /W4 /WX-)
+    endif()
 endif()
 
 # ── Install ──────────────────────────────────────────────────────────────────

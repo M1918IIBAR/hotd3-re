@@ -53,9 +53,23 @@ cmake -B build -DCMAKE_BUILD_TYPE=Release
 # Build
 cmake --build build --config Release
 
-# Run (after placing or pointing to your legal HOTD3 PC data / ISO)
-.\build\Release\hotd3-re.exe --game-data path\to\hotd3\game_data
+# First-time Setup GUI (or just run hotd3-re.exe — the Setup GUI opens automatically if files aren't configured yet)
+.\build\Release\hotd3-setup.exe
+
+# Or launch the game directly
+.\build\Release\hotd3-re.exe
 ```
+
+### Setup & Asset Verification GUI
+
+No command-line flags or manual config edits are required:
+
+1. Run **`hotd3-setup.exe`** (or run **`hotd3-re.exe`** directly on first launch—the Setup GUI opens automatically if game data isn't found, or pass `--setup` anytime).
+2. Choose one of three options in the Setup window:
+   - **Install from `.ISO`...** — Automatically mounts a legal *HOTD3* PC disc image, extracts InstallShield `data1.cab` via `unshield.exe`, copies `hod3pc.exe` / `fs/` / `mvi/` / `media/`, and unpacks AFS archives.
+   - **Browse Folder...** — Point to an existing *HOTD3* PC installation folder (containing `hod3pc.exe` and `fs\*.AFS`).
+   - **Auto-Scan** — Searches default locations, `Program Files`, `%APPDATA%`, and nearby folders automatically.
+3. Confirm all checks pass in the verification checklist (`hod3pc.exe`, `fs/` archives, `mvi/` `.SFD` movies, `media/` `.aif` audio, and `extracted/` cache), then click **Save & Launch HOTD3-RE**.
 
 ## Project Structure
 
@@ -66,7 +80,7 @@ hotd3-re/
 ├── third_party/             # MIT libraries (pl_mpeg.h extended for CRI IDCPREC=3 SFD)
 ├── src/
 │   ├── main.cpp             # Entry point
-│   ├── core/                # Host loop, state machine, config, asset installer
+│   ├── core/                # Host loop, Setup GUI wizard, asset installer, config
 │   ├── render/              # Abstract renderer + DirectX 11 backend (+ Vulkan WIP)
 │   ├── audio/               # SDL2 mixer, CRI ADX decoder, AIFF/WAV loaders
 │   ├── input/               # Mouse, keyboard, light-gun & controller abstraction

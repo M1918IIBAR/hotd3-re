@@ -3,6 +3,7 @@
 
 #include "core/game.h"
 #include "core/asset_installer.h"
+#include "core/setup_wizard.h"
 #include "render/renderer.h"
 #include "input/input_manager.h"
 #include "audio/audio_manager.h"
@@ -102,10 +103,13 @@ bool Game::init(int argc, char* argv[]) {
     }
 
     // Parse command line args
+    bool force_setup = false;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--game-data" && i + 1 < argc) {
             config_manager_.config().game_data_path = argv[++i];
+        } else if (arg == "--setup") {
+            force_setup = true;
         } else if (arg == "--fullscreen") {
             config_manager_.config().fullscreen = true;
         } else if (arg == "--windowed") {
@@ -131,24 +135,33 @@ bool Game::init(int argc, char* argv[]) {
         }
     }
 
-    // Auto-detect or prompt to install game data if not configured
-    if (config_manager_.config().game_data_path.empty() ||
-        !AssetInstaller::is_valid_game_data(config_manager_.config().game_data_path)) {
-        const std::filesystem::path exe_dir =
-            (argc > 0 && argv && argv[0])
-                ? std::filesystem::path(argv[0]).parent_path()
-                : std::filesystem::current_path();
+    const std::filesystem::path exe_dir =
+        (argc > 0 && argv && argv[0])
+            ? std::filesystem::path(argv[0]).parent_path()
+            : std::filesystem::current_path();
 
+    // Open Setup GUI explicitly if --setup passed, or automatically on first run
+    if (force_setup && !verify_mode_) {
+        std::filesystem::path chosen = config_manager_.config().game_data_path;
+        bool launch_game = false;
+        if (!SetupWizard::run_modal(exe_dir, config_path.parent_path(), config_manager_, chosen, launch_game, false) ||
+            !launch_game) {
+            return false;
+        }
+        config_manager_.config().game_data_path = chosen;
+    } else if (config_manager_.config().game_data_path.empty() ||
+               !AssetInstaller::is_valid_game_data(config_manager_.config().game_data_path)) {
         auto found = AssetInstaller::find_existing_game_data(exe_dir);
         if (!found.empty()) {
             config_manager_.config().game_data_path = found;
             std::printf("[Game] Auto-detected game data: %s\n", found.string().c_str());
-        } else {
-            const auto install_root = ConfigManager::default_config_path().parent_path();
+        } else if (!verify_mode_) {
             std::filesystem::path installed;
-            if (AssetInstaller::prompt_and_install(exe_dir, install_root, installed)) {
+            if (AssetInstaller::prompt_and_install(exe_dir, config_path.parent_path(), installed)) {
                 config_manager_.config().game_data_path = installed;
                 config_manager_.save(config_path);
+            } else {
+                return false;
             }
         }
     }
