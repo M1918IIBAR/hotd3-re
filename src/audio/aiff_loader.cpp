@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "audio/aiff_loader.h"
+#include "audio/wav_loader.h"
 
 #include <cstring>
 #include <cmath>
@@ -52,6 +53,22 @@ AiffAudioData AiffLoader::load_from_memory(const u8* data, size_t size) {
 
     if (!data || size < 12) {
         std::cerr << "[AiffLoader] Buffer too small\n";
+        return aiff;
+    }
+
+    // Sega's PC port stores RIFF WAVE PCM streams inside .aif filenames
+    if (std::memcmp(data, "RIFF", 4) == 0 && std::memcmp(data + 8, "WAVE", 4) == 0) {
+        auto wav = WavLoader::load_from_memory(data, size);
+        if (!wav.is_valid || wav.channels == 0) {
+            return aiff;
+        }
+        aiff.sample_rate     = wav.sample_rate;
+        aiff.channels        = wav.channels;
+        aiff.bits_per_sample = wav.bits_per_sample;
+        aiff.frame_count     = static_cast<u32>(wav.pcm_samples.size() / wav.channels);
+        aiff.pcm_data.resize(wav.pcm_samples.size() * sizeof(s16));
+        std::memcpy(aiff.pcm_data.data(), wav.pcm_samples.data(), aiff.pcm_data.size());
+        aiff.is_valid        = true;
         return aiff;
     }
 

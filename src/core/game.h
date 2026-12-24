@@ -151,6 +151,8 @@ private:
     std::unique_ptr<ui::GameFont> game_font_;
     std::filesystem::path verify_frames_dir_;
     bool verify_mode_ = false;
+    bool recomp_mode_ = false;
+    u64  recomp_max_calls_ = 0;
     void run_verify_sequence();
 
     void compute_camera_matrices(Mat4& out_view, Mat4& out_proj) const;

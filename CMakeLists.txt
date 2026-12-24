@@ -182,6 +182,22 @@ set(GAMEPLAY_HEADERS
     src/gameplay/enemy_manager.h
 )
 
+# Static recompilation guest runtime & Win32/D3D8 shims
+set(RECOMP_SOURCES
+    src/recomp/recomp_cpu.cpp
+    src/recomp/win32_shims.cpp
+    src/recomp/d3d8_shim.cpp
+    src/recomp/recomp_runner.cpp
+)
+
+set(RECOMP_HEADERS
+    src/recomp/recomp_cpu.h
+    src/recomp/recomp_ops.h
+    src/recomp/win32_shims.h
+    src/recomp/d3d8_shim.h
+    src/recomp/recomp_runner.h
+)
+
 # ── Main executable ──────────────────────────────────────────────────────────
 add_executable(hotd3-re
     src/main.cpp
@@ -205,7 +221,23 @@ add_executable(hotd3-re
     ${PHYSICS_HEADERS}
     ${GAMEPLAY_SOURCES}
     ${GAMEPLAY_HEADERS}
+    ${RECOMP_SOURCES}
+    ${RECOMP_HEADERS}
 )
+
+if(EXISTS "${CMAKE_BINARY_DIR}/generated/recomp_dispatch.cpp")
+    file(GLOB RECOMP_GEN_SOURCES "${CMAKE_BINARY_DIR}/generated/*.cpp")
+    file(GLOB RECOMP_GEN_HEADERS "${CMAKE_BINARY_DIR}/generated/*.h")
+    target_sources(hotd3-re PRIVATE ${RECOMP_GEN_SOURCES} ${RECOMP_GEN_HEADERS})
+    target_include_directories(hotd3-re PRIVATE "${CMAKE_BINARY_DIR}/generated")
+    target_compile_definitions(hotd3-re PRIVATE HOTD3_HAS_RECOMP)
+    if(MSVC)
+        set_source_files_properties(${RECOMP_GEN_SOURCES} PROPERTIES COMPILE_FLAGS "/bigobj /W1 /wd4717")
+    endif()
+    message(STATUS "Statically recompiled hod3pc shards: LINKED (${CMAKE_BINARY_DIR}/generated)")
+else()
+    message(STATUS "Statically recompiled hod3pc shards: NOT PRESENT (run hod3-recomp --emit to generate)")
+endif()
 
 target_include_directories(hotd3-re PRIVATE
     ${CMAKE_SOURCE_DIR}/src
@@ -294,7 +326,7 @@ else()
     target_compile_options(hotd3-re PRIVATE -Wall -Wextra -Wpedantic)
 endif()
 
-# ── Asset extraction tools ───────────────────────────────────────────────────
+# ── Asset extraction & recomp tools ──────────────────────────────────────────
 if(HOTD3_BUILD_TOOLS)
     add_executable(hotd3-asset-extractor
         tools/asset-extractor/main.cpp
@@ -302,6 +334,20 @@ if(HOTD3_BUILD_TOOLS)
     target_include_directories(hotd3-asset-extractor PRIVATE
         ${CMAKE_SOURCE_DIR}/src
     )
+
+    find_package(zydis CONFIG QUIET)
+    if(TARGET Zydis::Zydis)
+        add_executable(hod3-recomp
+            tools/recomp/main.cpp
+        )
+        target_link_libraries(hod3-recomp PRIVATE Zydis::Zydis)
+        if(MSVC)
+            target_compile_options(hod3-recomp PRIVATE /W4 /WX-)
+        endif()
+        message(STATUS "Static recompiler tool (hod3-recomp): ENABLED (Zydis)")
+    else()
+        message(STATUS "Static recompiler tool (hod3-recomp): SKIPPED (Zydis not found)")
+    endif()
     message(STATUS "Asset extraction tools: ENABLED")
 endif()
 

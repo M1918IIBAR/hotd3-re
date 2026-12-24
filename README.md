@@ -1,32 +1,47 @@
 # hotd3-re — The House of the Dead III: Modern Port
 
 <p align="center">
-  <strong>An open-source modern port & static-recompilation runtime for The House of the Dead III (PC, 2005)</strong><br>
-  <em>64-bit native · DirectX 11 / SDL2 · Static Recompilation + Native Engine Shims</em>
+  <strong>An open-source native rewrite of The House of the Dead III (PC, 2005)</strong><br>
+  <em>64-bit native · DirectX 11 / SDL2 · Capture-backed rewrite of the pinned hod3pc.exe</em>
 </p>
 
 ---
 
 Completing the trilogy alongside:
-- 🧟 [**ReWrithe**](https://github.com/TawhidI-602/The-House-of-the-Dead-ReWrithe) — *The House of the Dead* (1996/1998)
-- 🧟 [**hotd2-re**](https://github.com/GitFist/hotd2-re) — *The House of the Dead 2* & *The Typing of the Dead*
+- 🧟 [**ReWrithe**](https://github.com/TawhidI-602/The-House-of-the-Dead-ReWrithe) — *The House of the Dead* (1996/1998), a shipped native rewrite
+- 🧟 [**hotd2-re**](https://github.com/GitFist/hotd2-re) — *The House of the Dead 2* & *The Typing of the Dead*, a shipped native rewrite
 
 ## About
 
-**hotd3-re** aims to be a faithful, modern native port of *The House of the Dead III* PC (`hod3pc.exe`)—built using **static recompilation paired with modern OS/GPU shims** (the same approach pioneered by `hotd2-re`), rather than a loose fan remake.
+**hotd3-re** is a faithful native rewrite of *The House of the Dead III* PC. Gameplay, camera, AI, bosses, scripts, and presentation are rewritten as original host code and checked against captures of one pinned original executable.
 
-Because the core game logic is lifted directly from `hod3pc.exe` onto our reusable SDL2 / DirectX 11 / ADX / Sofdec shim layer, the port targets 1:1 original gameplay, animations, AI, bosses, scripts, and presentation while unlocking modern enhancements:
+**Pinned executable:** `assets\game_data\hod3pc.exe`
+
+| | |
+|---|---|
+| MD5 | `e4819dcf2105b85a7e7bc9dc66159f5c` |
+| SHA-256 | `0e1ee71f7f93554f91c4bfc5fc9298522f6ff440818ab41dc3e5fcf82bb7a8e4` |
+| Size | 2,228,224 bytes |
+| Image base | `0x00400000` |
+| `.data` start | `0x005C5000` |
+
+This is the ArcadeMod build `e4819dcf2105b85a7e7bc9dc66159f5c`. Captures and rewrite checks use that hash only.
+
+**Phase 2 is the rewrite.** The first playable goal is 1:1 original gameplay. After the rewrite matches the original, later work adds:
 
 - 🖥️ **Modern Windows (x64) native host** with DirectX 11 rendering (plus experimental Vulkan scaffolding)
-- 🎬 **Native `.SFD` & `.ADX` media pipeline** (custom CRI Sofdec MPEG-1 + ADX demuxer—no legacy codecs or overlays required)
+- 🎬 **Native `.SFD` & `.ADX` media pipeline** (custom CRI Sofdec MPEG-1 + ADX demuxer)
 - 🎮 **Modern controls** — raw mouse, light guns (Sinden, GUN4IR, AimTrak), gamepads, and keyboard
 - 📺 **Widescreen, high-resolution scaling, and unlocked/smoothed frame pacing**
-- 🌐 **LAN / Online Co-op (long-term goal)** — deterministic UDP lockstep/rollback networking instead of legacy DirectPlay
-- ⌨️ ***The Typing of the Dead 2* Bundle (long-term goal)** — run the 2008 Japan-exclusive PC title (built on the *HOTD3* engine) on the same shared shim runtime alongside *HOTD3*
+- 🛠️ **Quality-of-life options and mod support**
+- 🌐 **Online co-op**
+- ⌨️ ***The Typing of the Dead 2***
+
+The local lifter (`hod3-recomp`, `src/recomp/`) is a reference for analysis of the pinned binary. The playable runtime is the native rewrite on the existing SDL2 / DirectX 11 / ADX / Sofdec host.
 
 ## ⚠️ Legal Notice
 
-This repository contains **only original source code, shims, format parsers, and reverse-engineering documentation**. **No copyrighted game assets, binaries, textures, models, sounds, or videos from Sega are included.**
+This repository contains **only original source code, host code, format parsers, and reverse-engineering documentation**. **No copyrighted game assets, binaries, textures, models, sounds, or videos from Sega are included.**
 
 To run `hotd3-re`, you must supply your own legally obtained copy of *The House of the Dead III* for PC (or ISO/disc files). The built-in setup installer validates and extracts your local data files at runtime.
 
@@ -38,6 +53,7 @@ To run `hotd3-re`, you must supply your own legally obtained copy of *The House 
 - **C++20** compiler (MSVC 2022+ on Windows)
 - **SDL2** development libraries (`vcpkg install sdl2:x64-windows` or system SDL2)
 - **DirectX 11** SDK (included with Windows SDK)
+- **Zydis** *(optional)* — required only to build the reference lifter `hod3-recomp` (`vcpkg install zydis:x64-windows`)
 - **Vulkan SDK** *(optional, experimental)*
 
 ### Build Steps (Windows)
@@ -47,7 +63,8 @@ To run `hotd3-re`, you must supply your own legally obtained copy of *The House 
 git clone https://github.com/M1918IIBAR/hotd3-re.git
 cd hotd3-re
 
-# Configure (DX11 on Windows)
+# Configure (DX11 on Windows). If SDL2 comes from vcpkg:
+# cmake -B build -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake
 cmake -B build -DCMAKE_BUILD_TYPE=Release
 
 # Build
@@ -59,6 +76,8 @@ cmake --build build --config Release
 # Or launch the game directly
 .\build\Release\hotd3-re.exe
 ```
+
+Default launch uses the current prototype host loop. Generated lift shards, if present, stay out of git under `build/generated/`.
 
 ### Setup & Asset Verification GUI
 
@@ -76,7 +95,7 @@ No command-line flags or manual config edits are required:
 ```
 hotd3-re/
 ├── docs/                    # hod3pc.exe RE notes, memory map, binary format specs
-├── tools/                   # Asset extractor & Ghidra analysis scripts
+├── tools/                   # Asset extractor, Ghidra scripts, and the reference lifter
 ├── third_party/             # MIT libraries (pl_mpeg.h extended for CRI IDCPREC=3 SFD)
 ├── src/
 │   ├── main.cpp             # Entry point
@@ -89,7 +108,8 @@ hotd3-re/
 │   ├── gameplay/            # Early prototype enemy & MOT driver
 │   ├── ui/                  # HUD & SPR/DAT_009 bitmap font loader
 │   ├── video/               # CRI Sofdec (.SFD) MPEG-1 + ADX demuxer & VideoPlayer
-│   └── formats/             # Clean-room parsers (AFS, DDS, XMX, FCV, EVTBL, MOT)
+│   ├── formats/             # Parsers (AFS, DDS, XMX, FCV, EVTBL, MOT)
+│   └── recomp/              # Reference guest arena, Win32/D3D8 shims, and runner
 ├── assets/                  # Local game files only (gitignored, never committed)
 ├── CMakeLists.txt
 └── README.md
@@ -97,44 +117,52 @@ hotd3-re/
 
 ## Architecture & Roadmap
 
-### Phase 1 — Host Shims, Format Tooling, & Prototype Bring-Up *(Completed)*
+### Phase 1 — Host, Format Tooling, & Prototype Bring-Up *(Completed)*
 - [x] Binary analysis & format documentation ([docs/formats_re.md](docs/formats_re.md), [docs/file_formats.md](docs/file_formats.md), [docs/memory_map.md](docs/memory_map.md))
 - [x] Legal-copy asset installer & AFS/InstallShield extraction ([src/core/asset_installer.cpp](src/core/asset_installer.cpp))
-- [x] Clean-room parsers for `AFS`, `DDS`, `XMX` (`RTAM`/`MNXT`), `FCV`, `EVTBL.BIN`, `MOT`, and `ADX`
+- [x] Parsers for `AFS`, `DDS`, `XMX` (`RTAM`/`MNXT`), `FCV`, `EVTBL.BIN`, `MOT`, and `ADX`
 - [x] DirectX 11 rendering backend with dynamic texture streaming & `--verify-frames` screenshot harness
 - [x] Fullscreen `.SFD` FMV playback (`TITLE_US_CS.SFD` + `CHAPTER0..5_US.SFD`) with mixed 48 kHz ADX audio
 - [x] Prototype engine bring-up validating asset loading, audio mixing, menus, and multi-stage rendering
 
-### Phase 2 — Static Recompilation Runtime & OS/D3D8 Shims *(Next)*
-> Pivoting from prototype gameplay scripts to a true **static-recompilation port** of `hod3pc.exe` (x86 PE: ~1.32 MB `.text`, 8 DLL imports: `d3d8`, `DINPUT8`, `DSOUND`, `WINMM`, `KERNEL32`, `USER32`, `GDI32`, `ADVAPI32`).
+### Phase 2 — Capture-backed native rewrite *(In progress)*
+> Rewrite the pinned `hod3pc.exe` as native host code and check that rewrite against captures of the original. 1:1 gameplay comes first.
 
-- [ ] Host baseline fixes: `.aif` audio decoding for `assets/game_data/media/*.aif` and double-shutdown guard
-- [ ] Static recompilation pipeline lifting `hod3pc.exe` into native code with an isolated guest `.data`/heap arena
-- [ ] `IDirect3D8` / `IDirect3DDevice8` -> DirectX 11 shim (fixed-function transforms, lighting, fog, alpha test/blend, FVF streams)
-- [ ] `IDirectInput8` / Win32 input -> SDL2 shim backed by a 2-player deterministic input buffer
-- [ ] `IDirectSound` / `WINMM` timers / file & registry VFS -> `AudioManager` & `ConfigManager`
-- [ ] Hook `PSFD*` Sofdec playback calls directly to `VideoPlayer` / `SfdDemuxer`
+Host work already in the tree:
+- [x] `.aif` files under `media/` that contain RIFF WAVE PCM now load
+- [x] Shutdown re-entry guard, with video/HUD/scene released before the renderer
 
-### Phase 3 — 1:1 Game Bring-Up & Verification
-- [ ] Boot through original Sega logo -> Attract FMV -> Title -> Main Menu -> Story Chapters 1–5 -> Bosses -> Rankings
-- [ ] Verify frame-accurate camera curves, skeletal `MOT` animations, `EVTBL` scripts, `SPRTBL` UI, and gore/weak-spots
+Rewrite work still open:
+- [ ] Pin check: refuse a `hod3pc.exe` whose MD5/SHA-256 differ from the hashes above
+- [ ] Capture boot, menus, chapters, bosses, and rankings from the pinned original
+- [ ] Rewrite gameplay, camera curves, skeletal `MOT` animation, `EVTBL` scripts, `SPRTBL` UI, and presentation as native host code
+- [ ] Verify the rewrite against those captures until it matches the original
 
-### Phase 4 — Modern QoL & LAN / Online Co-op
-- [ ] Deterministic tick/RNG lock + guest `.data` state CRC check for desync detection
-- [ ] UDP LAN / P2P lockstep co-op (no DirectPlay)
-- [ ] True widescreen FOV & aspect-correct HUD, internal resolution scaling, light-gun / gyro calibration, extra modes
+Reference tooling already in the tree (not the Phase 2 runtime):
+- Local PE analyzer / x86-to-C++ lifter (`hod3-recomp`)
+- Guest arena, Win32 import shims, D3D8 shim, and the optional `--run-recomp` runner
 
-### Phase 5 — *The Typing of the Dead 2* Integration
-- [ ] Lift *The Typing of the Dead 2* (2008 JP PC) onto the shared static-recomp shim runtime
-- [ ] Add Shift-JIS / locale virtualization and raw keyboard typing bridge + optional translation hooks
+### Phase 3 — Modern controls, widescreen, QoL, and mods
+- [ ] Modern controls: raw mouse, light guns, gamepads, and keyboard
+- [ ] True widescreen FOV and aspect-correct HUD, internal resolution scaling, light-gun / gyro calibration
+- [ ] Quality-of-life options and extra modes
+- [ ] Mod support
+
+### Phase 4 — Online co-op
+- [ ] Deterministic tick/RNG and state comparison for desync detection
+- [ ] Online / LAN co-op on the native host
+
+### Phase 5 — *The Typing of the Dead 2*
+- [ ] Bring *The Typing of the Dead 2* (2008 JP PC) onto the rewritten host
+- [ ] Shift-JIS / locale handling and a raw keyboard typing bridge, with optional translation hooks
 - [ ] Unified game selector launcher (*HOTD3* + *TotD2*)
 
 ## Acknowledgements
 
-- [**Hotd3pc_ArcadeMod**](https://github.com/argonlefou/Hotd3pc_ArcadeMod) by argonlefou — Prior RE work on the *HOTD3* PC binary
-- [**ReWrithe**](https://github.com/TawhidI-602/The-House-of-the-Dead-ReWrithe) by TawhidI-602 — Inspiration and reference for *HOTD1*
-- [**hotd2-re**](https://github.com/GitFist/hotd2-re) by GitFist — Reference for static recompilation, online co-op, and *TotD* bundling
+- [**Hotd3pc_ArcadeMod**](https://github.com/argonlefou/Hotd3pc_ArcadeMod) by argonlefou — Prior RE work on the *HOTD3* PC binary, including the hash list that identifies the pinned executable
+- [**ReWrithe**](https://github.com/TawhidI-602/The-House-of-the-Dead-ReWrithe) by TawhidI-602 — Reference native rewrite of *HOTD1*, checked against captures of the original
+- [**hotd2-re**](https://github.com/GitFist/hotd2-re) by GitFist — Reference native rewrite of *HOTD2*, with online co-op and *TotD* bundling after the original game was matched
 
 ## License
 
-This project is licensed under the **GNU General Public License v3.0** — see [LICENSE](LICENSE) for details. `third_party/pl_mpeg.h` is MIT-licensed.
+This project is licensed under the **GNU General Public License v3.0**. `third_party/pl_mpeg.h` is MIT-licensed.

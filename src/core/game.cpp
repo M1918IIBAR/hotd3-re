@@ -4,6 +4,7 @@
 #include "core/game.h"
 #include "core/asset_installer.h"
 #include "core/setup_wizard.h"
+#include "recomp/recomp_runner.h"
 #include "render/renderer.h"
 #include "input/input_manager.h"
 #include "audio/audio_manager.h"
@@ -120,6 +121,10 @@ bool Game::init(int argc, char* argv[]) {
             config_manager_.config().renderer_backend = "dx11";
         } else if (arg == "--debug") {
             config_manager_.config().debug_overlay = true;
+        } else if (arg == "--run-recomp") {
+            recomp_mode_ = true;
+        } else if (arg == "--recomp-max-calls" && i + 1 < argc) {
+            recomp_max_calls_ = static_cast<u64>(std::strtoull(argv[++i], nullptr, 10));
         } else if (arg == "--verify-frames" && i + 1 < argc) {
             verify_frames_dir_ = argv[++i];
             verify_mode_ = true;
@@ -225,6 +230,20 @@ void Game::run() {
         return;
     }
 
+    if (recomp_mode_) {
+        recomp::RecompRunConfig rcfg;
+        rcfg.game_data_dir = config_manager_.config().game_data_path;
+        rcfg.window        = window_;
+        rcfg.renderer      = renderer_.get();
+        rcfg.input         = input_.get();
+        rcfg.audio         = audio_.get();
+        rcfg.config        = &config_manager_;
+        rcfg.video         = video_.get();
+        rcfg.max_calls     = recomp_max_calls_;
+        recomp::run_recompiled_hod3(rcfg);
+        return;
+    }
+
     using Clock = std::chrono::high_resolution_clock;
 
     auto previous_time = Clock::now();
@@ -249,7 +268,24 @@ void Game::run() {
 }
 
 void Game::shutdown() {
+    if (!s_instance_) return;
+    s_instance_ = nullptr;
     std::printf("[Game] Shutting down...\n");
+
+    // Shut down subsystems that hold GPU resource handles BEFORE destroying renderer_
+    if (video_) {
+        video_->shutdown();
+        video_.reset();
+    }
+
+    if (hud_) {
+        hud_.reset();
+    }
+
+    if (scene_) {
+        scene_->unload_stage_geometry(renderer_.get());
+        scene_.reset();
+    }
 
     if (game_font_) {
         game_font_->shutdown(renderer_.get());
@@ -267,10 +303,10 @@ void Game::shutdown() {
     }
 
     input_.reset();
-    audio_.reset();
-    scene_.reset();
-    hud_.reset();
-    video_.reset();
+    if (audio_) {
+        audio_->shutdown();
+        audio_.reset();
+    }
 
     if (window_) {
         SDL_DestroyWindow(window_);
@@ -282,7 +318,6 @@ void Game::shutdown() {
     // Save config on exit
     config_manager_.save();
 
-    s_instance_ = nullptr;
     std::printf("[Game] Shutdown complete\n");
 }
 
